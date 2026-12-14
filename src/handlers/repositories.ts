@@ -2,58 +2,44 @@ import type { Context } from "probot";
 
 import { forEachInOrder, logOrThrow, waitForAll } from "../errors.ts";
 import { addReactionsToRelease, welcomeRepository } from "../github.ts";
-import { avatarMessage, sendSlackNotification } from "../slack.ts";
+import { link, sendSlackNotification } from "../slack.ts";
 
 interface Account {
   login: string;
   html_url?: string;
 }
 
-interface Repository {
-  name: string;
-  html_url: string;
-  owner: Account;
-}
+const accountLink = ({ login, html_url }: Account) =>
+  link(html_url ?? `https://github.com/${login}`, login);
 
-const accountLink = (account: Account) =>
-  `<${account.html_url ?? `https://github.com/${account.login}`}|${account.login}>`;
-
-const repositoryLink = (repository: Repository) =>
-  `The <${repository.html_url}|${repository.name}> repository in the ${accountLink(repository.owner)} organization`;
+/** Link to a repository by its full name. Installation payloads have no URL for it. */
+const repositoryLink = (fullName: string) =>
+  link(`https://github.com/${fullName}`, fullName);
 
 export const starred = async (context: Context<"star.created">) => {
-  const { id, payload } = context;
+  const { repository, sender } = context.payload;
 
   await sendSlackNotification(
     context,
-    avatarMessage(
-      `New star created! :star: \n ${repositoryLink(payload.repository)} was just starred by ${accountLink(payload.sender)}! :tada: `,
-      `thumbs/png?seed=${id}`,
-    ),
+    `:star: *New star* on ${repositoryLink(repository.full_name)} from ${accountLink(sender)}`,
   );
 };
 
 export const unstarred = async (context: Context<"star.deleted">) => {
-  const { id, payload } = context;
+  const { repository, sender } = context.payload;
 
   await sendSlackNotification(
     context,
-    avatarMessage(
-      `Star removed! :star: \n ${repositoryLink(payload.repository)} lost a star from ${accountLink(payload.sender)}! :cry: `,
-      `micah/png?seed=${id}&mouth=frown,nervous,sad,surprised`,
-    ),
+    `:heavy_minus_sign: *Star removed* from ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
   );
 };
 
 export const forked = async (context: Context<"fork">) => {
-  const { id, payload } = context;
+  const { repository, forkee } = context.payload;
 
   await sendSlackNotification(
     context,
-    avatarMessage(
-      `New fork created! :fork_and_knife: \n ${repositoryLink(payload.repository)} was just forked by ${accountLink(payload.forkee.owner)}! :monocle_face: `,
-      `shapes/png?seed=${id}`,
-    ),
+    `:fork_and_knife: *New fork* of ${repositoryLink(repository.full_name)}: ${repositoryLink(forkee.full_name)}`,
   );
 };
 
@@ -77,29 +63,16 @@ export const releasePublished = async (
     }),
     sendSlackNotification(
       context,
-      avatarMessage(
-        `New release published! :rocket: \n ${repositoryLink(repository)} just published a new release! :tada: `,
-        `big-smile/png?seed=${context.id}`,
-      ),
+      [
+        `:rocket: *New ${release.prerelease ? "pre-release" : "release"}* of ${repositoryLink(repository.full_name)}`,
+        link(release.html_url, release.name || release.tag_name),
+      ].join("\n"),
     ),
   ]);
 };
 
-const announceInstallation = (
-  context: Context,
-  { title, repo, account }: { title: string; repo: string; account: Account },
-) =>
-  sendSlackNotification(
-    context,
-    avatarMessage(
-      `${title} \n The app was installed to the ${repo} repository in the ${accountLink(account)} organization! :tada:`,
-      `fun-emoji/png?seed=${context.id}`,
-    ),
-    repo,
-  );
-
 export const created = async (context: Context<"repository.created">) => {
-  const { repository } = context.payload;
+  const { repository, sender } = context.payload;
 
   if (repository.fork) {
     return;
@@ -107,11 +80,10 @@ export const created = async (context: Context<"repository.created">) => {
 
   await waitForAll([
     welcomeRepository(context, context.repo()),
-    announceInstallation(context, {
-      title: "New repository created! ✨",
-      repo: repository.name,
-      account: repository.owner,
-    }),
+    sendSlackNotification(
+      context,
+      `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
+    ),
   ]);
 };
 
@@ -142,7 +114,11 @@ const welcomeInstalledRepositories = async (
 
       await waitForAll([
         welcomeRepository(context, { owner, repo }),
-        announceInstallation(context, { title, repo, account }),
+        sendSlackNotification(
+          context,
+          `${title} ${repositoryLink(`${owner}/${repo}`)}`,
+          repo,
+        ),
       ]);
     } catch (error) {
       logOrThrow(
@@ -157,7 +133,7 @@ const welcomeInstalledRepositories = async (
 
 export const appInstalled = (context: Context<"installation.created">) =>
   welcomeInstalledRepositories(context, {
-    title: "New installation created! :rocket:",
+    title: ":robot_face: *Bot installed* on",
     repositories: context.payload.repositories ?? [],
   });
 
@@ -165,6 +141,6 @@ export const addedToInstallation = (
   context: Context<"installation_repositories.added">,
 ) =>
   welcomeInstalledRepositories(context, {
-    title: "New repository added! ➕",
+    title: ":heavy_plus_sign: *Bot added* to",
     repositories: context.payload.repositories_added,
   });

@@ -39,7 +39,7 @@ const user = { login: "contributor", type: "User" };
 const renovate = { login: "renovate[bot]", type: "Bot" };
 
 interface SlackMessage {
-  blocks: { text: { text: string } }[];
+  text: string;
 }
 
 describe("fairdataihub-bot", () => {
@@ -89,7 +89,7 @@ describe("fairdataihub-bot", () => {
     return bodies;
   };
 
-  /** Expect `times` Slack messages; returns the array that their blocks are added to */
+  /** Expect `times` Slack messages; returns the array that they are added to */
   const expectSlack = (times = 1) => {
     const messages: SlackMessage[] = [];
     process.env.SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/test";
@@ -143,7 +143,7 @@ describe("fairdataihub-bot", () => {
       await deliver({ id: "1", name: "issues", payload: issueOpened });
 
       assertAllRequested();
-      assert.match(comments[0]!, /Hello! Thank you for opening this issue\./);
+      assert.match(comments[0]!, /Thanks for opening this issue!/);
       assert.match(comments[0]!, /<!-- fdih-bot:issues-opened -->/);
     });
 
@@ -174,13 +174,19 @@ describe("fairdataihub-bot", () => {
           },
           repository,
           installation,
+          sender: account,
         },
       });
 
       assertAllRequested();
-      const text = JSON.stringify(messages[0]);
-      assert.match(text, /&lt;!channel&gt; a &amp; b/);
-      assert.doesNotMatch(text, /<!channel>/);
+      assert.equal(
+        messages[0]!.text,
+        [
+          ":memo: *New issue* in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>",
+          "<https://example.com|#1: &lt;!channel&gt; a &amp; b>",
+          "Opened by <https://github.com/fairdataihub|fairdataihub>",
+        ].join("\n"),
+      );
     });
 
     for (const [reason, overrides] of [
@@ -276,7 +282,6 @@ describe("fairdataihub-bot", () => {
 
     for (const [action, pullRequest, marker] of [
       ["opened", {}, "pull-request-opened"],
-      ["edited", {}, "pull-request-edited"],
       ["ready_for_review", {}, "pull-request-ready-for-review"],
       ["closed", { merged: true }, "pull-request-merged"],
       ["closed", { merged: false }, "pull-request-closed"],
@@ -302,9 +307,21 @@ describe("fairdataihub-bot", () => {
 
   describe("repositories", () => {
     for (const [name, payload, expected] of [
-      ["star", { action: "created" }, /New star created!/],
-      ["star", { action: "deleted" }, /Star removed!/],
-      ["fork", { forkee: { owner: account } }, /New fork created!/],
+      [
+        "star",
+        { action: "created" },
+        /\*New star\* on .*fairdataihub\/testing-things> from /,
+      ],
+      [
+        "star",
+        { action: "deleted" },
+        /\*Star removed\* from .*fairdataihub\/testing-things> by /,
+      ],
+      [
+        "fork",
+        { forkee: { full_name: "contributor/testing-things" } },
+        /\*New fork\* of .*fairdataihub\/testing-things>: .*contributor\/testing-things>/,
+      ],
     ] as const) {
       test(`announces ${name} ${"action" in payload ? payload.action : ""}`, async () => {
         const messages = expectSlack();
@@ -316,7 +333,7 @@ describe("fairdataihub-bot", () => {
         });
 
         assertAllRequested();
-        assert.match(messages[0]!.blocks[0]!.text.text, expected);
+        assert.match(messages[0]!.text, expected);
       });
     }
 
@@ -331,14 +348,25 @@ describe("fairdataihub-bot", () => {
         name: "release",
         payload: {
           action: "published",
-          release: { id: 7, name: null },
+          release: {
+            id: 7,
+            name: null,
+            tag_name: "v1.2.0",
+            prerelease: false,
+            html_url: "https://example.com/v1.2.0",
+          },
           repository,
           installation,
+          sender: account,
         },
       });
 
       assertAllRequested();
       assert.equal(messages.length, 1);
+      assert.match(
+        messages[0]!.text,
+        /\*New release\* of .*\n<https:\/\/example\.com\/v1\.2\.0\|v1\.2\.0>$/,
+      );
     });
 
     test("welcomes a created repository", async () => {
@@ -357,13 +385,18 @@ describe("fairdataihub-bot", () => {
       await deliver({
         id: "1",
         name: "repository",
-        payload: { action: "created", repository, installation },
+        payload: {
+          action: "created",
+          repository,
+          installation,
+          sender: account,
+        },
       });
 
       assertAllRequested();
       assert.match(
-        messages[0]!.blocks[0]!.text.text,
-        /New repository created!/,
+        messages[0]!.text,
+        /\*New repository\* .*fairdataihub\/testing-things> created by /,
       );
     });
 
@@ -383,15 +416,25 @@ describe("fairdataihub-bot", () => {
       await deliver({
         id: "1",
         name: "repository",
-        payload: { action: "created", repository, installation },
+        payload: {
+          action: "created",
+          repository,
+          installation,
+          sender: account,
+        },
       });
 
       assertAllRequested();
     });
 
-    for (const [name, action, key] of [
-      ["installation", "created", "repositories"],
-      ["installation_repositories", "added", "repositories_added"],
+    for (const [name, action, key, expected] of [
+      ["installation", "created", "repositories", /\*Bot installed\* on /],
+      [
+        "installation_repositories",
+        "added",
+        "repositories_added",
+        /\*Bot added\* to /,
+      ],
     ] as const) {
       test(`welcomes repositories on ${name}.${action}, except forks`, async () => {
         const messages = expectSlack();
@@ -412,6 +455,7 @@ describe("fairdataihub-bot", () => {
 
         assertAllRequested();
         assert.equal(messages.length, 1);
+        assert.match(messages[0]!.text, expected);
       });
     }
   });

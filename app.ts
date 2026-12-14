@@ -51,7 +51,6 @@ export default (app: Probot) => {
   handle(app, "issues.labeled", issues.labeled);
   handle(app, "pull_request.opened", pullRequests.opened);
   handle(app, "pull_request.closed", pullRequests.closed);
-  handle(app, "pull_request.edited", pullRequests.edited);
   handle(app, "pull_request.ready_for_review", pullRequests.readyForReview);
   handle(app, "star.created", repositories.starred);
   handle(app, "star.deleted", repositories.unstarred);

@@ -3,9 +3,6 @@ import type { Context } from "probot";
 import { runOnce } from "./dedupe.ts";
 import { logOrThrow } from "./errors.ts";
 
-/** A Slack Block Kit block */
-type Block = { type: string } & Record<string, unknown>;
-
 const SLACK_TIMEOUT_MS = 5000;
 
 /** GitHub allows redelivering a webhook for 3 days */
@@ -24,14 +21,19 @@ class SlackError extends Error {
  * Escape untrusted text for mrkdwn. Without this, an issue titled `<!channel>` pings everyone.
  * @see https://docs.slack.dev/messaging/formatting-message-text#escaping
  */
-export const escapeMrkdwn = (text: string) =>
+const escapeMrkdwn = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
-const post = async (url: string, blocks: Block[]) => {
+/** Build a mrkdwn link, escaping its label */
+export const link = (url: string, label: string) =>
+  `<${url}|${escapeMrkdwn(label)}>`;
+
+const post = async (url: string, text: string) => {
   const response = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ blocks }),
+    // Link previews would be longer than the messages themselves
+    body: JSON.stringify({ text, unfurl_links: false, unfurl_media: false }),
     signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
   });
 
@@ -43,11 +45,12 @@ const post = async (url: string, blocks: Block[]) => {
 /**
  * Post a message to the Slack webhook, once per webhook delivery even if that is redelivered.
  * Throws if it can be retried, and logs failures that will not go away, like a revoked URL.
+ * @param text the message, in mrkdwn
  * @param name tells apart several messages for the same delivery
  */
 export const sendSlackNotification = async (
   { id, log }: Pick<Context, "id" | "log">,
-  blocks: Block[],
+  text: string,
   name = "",
 ) => {
   const url = process.env.SLACK_WEBHOOK_URL;
@@ -61,23 +64,9 @@ export const sendSlackNotification = async (
     `slack:${id}:${name}`,
     log,
     () =>
-      post(url, blocks).catch((error) =>
+      post(url, text).catch((error) =>
         logOrThrow(error, log, {}, "Failed to send Slack notification"),
       ),
     REDELIVERY_WINDOW_MS,
   );
 };
-
-/** Build a message with a DiceBear avatar next to it */
-export const avatarMessage = (text: string, avatarPath: string): Block[] => [
-  {
-    type: "section",
-    text: { type: "mrkdwn", text },
-    accessory: {
-      type: "image",
-      image_url: `https://api.dicebear.com/5.x/${avatarPath}`,
-      alt_text: "image",
-    },
-  },
-  { type: "divider" },
-];

@@ -6,7 +6,6 @@ import { type Comment, createCommentIfMissing } from "../github.ts";
 type PullRequestContext = Context<
   | "pull_request.opened"
   | "pull_request.closed"
-  | "pull_request.edited"
   | "pull_request.ready_for_review"
 >;
 
@@ -20,7 +19,15 @@ const comment = async (context: PullRequestContext, message: Comment) => {
 
 export const opened = (context: Context<"pull_request.opened">) =>
   comment(context, {
-    body: "Thank you for submitting this pull request! We appreciate your contribution to the project. Before we can merge it, we need to review the changes you've made to ensure they align with our code standards and meet the requirements of the project. We'll get back to you as soon as we can with feedback. Thanks again!",
+    body: [
+      "Thanks for opening this pull request! A maintainer will review it before it can be merged.",
+      "",
+      "To help the review go smoothly, please check that:",
+      "",
+      "- The description explains what changed and why",
+      "- Any related issues are linked",
+      "- All automated checks pass",
+    ].join("\n"),
     marker: "fdih-bot:pull-request-opened",
   });
 
@@ -29,25 +36,19 @@ export const closed = (context: Context<"pull_request.closed">) =>
     context,
     context.payload.pull_request.merged
       ? {
-          body: "Thank you for getting this pull request merged. We appreciate your contribution and look forward to your next one!",
+          body: "This pull request has been merged. Thank you for your contribution!",
           marker: "fdih-bot:pull-request-merged",
         }
       : {
-          body: "Thanks for closing this pull request. If you plan to revisit this work later, feel free to reopen it or submit a new pull request.",
+          body: "This pull request was closed without being merged. If you'd like to continue this work, you can reopen it or open a new pull request.",
           marker: "fdih-bot:pull-request-closed",
         },
   );
-
-export const edited = (context: Context<"pull_request.edited">) =>
-  comment(context, {
-    body: "Thanks for making updates to your pull request. Our team will take a look and provide feedback as soon as possible. Please wait for any GitHub Actions to complete before editing your pull request. If you have any additional questions or concerns, feel free to let us know. Thank you for your contributions!",
-    marker: "fdih-bot:pull-request-edited",
-  });
 
 export const readyForReview = (
   context: Context<"pull_request.ready_for_review">,
 ) =>
   comment(context, {
-    body: "Thanks for making your pull request ready for review! Our team will take a look and provide feedback as soon as possible.",
+    body: "This pull request is now ready for review. A maintainer will take a look. In the meantime, please make sure all automated checks pass.",
     marker: "fdih-bot:pull-request-ready-for-review",
   });

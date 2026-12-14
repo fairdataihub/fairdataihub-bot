@@ -12,9 +12,15 @@
     "name": "testing-things",
     "owner": {
       "login": "fairdataihub"
-    }
+    },
+    "full_name": "fairdataihub/testing-things",
+    "html_url": "https://github.com/fairdataihub/testing-things"
   },
   "installation": {
     "id": 2
+  },
+  "sender": {
+    "login": "hiimbex",
+    "html_url": "https://github.com/hiimbex"
   }
 }
