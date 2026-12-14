@@ -26,10 +26,10 @@ You can use this bot as a template for your own bot or as a reference for how to
 
 ```sh
 # Install dependencies
-yarn install
+pnpm install
 
 # Run the bot
-yarn start
+pnpm start
 ```
 
 ## Environment Variables
