@@ -21,12 +21,25 @@ class SlackError extends Error {
  * Escape untrusted text for mrkdwn. Without this, an issue titled `<!channel>` pings everyone.
  * @see https://docs.slack.dev/messaging/formatting-message-text#escaping
  */
-const escapeMrkdwn = (text: string) =>
+export const escapeMrkdwn = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 
 /** Build a mrkdwn link, escaping its label */
 export const link = (url: string, label: string) =>
   `<${url}|${escapeMrkdwn(label)}>`;
+
+/** Link to an account. Not every payload has a URL for it. */
+export const accountLink = ({
+  login,
+  html_url,
+}: {
+  login: string;
+  html_url?: string;
+}) => link(html_url ?? `https://github.com/${login}`, login);
+
+/** Link to a repository by its full name. Installation payloads have no URL for it. */
+export const repositoryLink = (fullName: string) =>
+  link(`https://github.com/${fullName}`, fullName);
 
 const post = async (url: string, text: string) => {
   const response = await fetch(url, {

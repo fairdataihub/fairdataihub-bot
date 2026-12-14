@@ -1,7 +1,14 @@
 import type { Context } from "probot";
 
-import { isIgnoredPrBot } from "../filters.ts";
+import { waitForAll } from "../errors.ts";
+import { isByTeam, isFirstContribution, isIgnoredPrBot } from "../filters.ts";
 import { type Comment, createCommentIfMissing } from "../github.ts";
+import {
+  accountLink,
+  link,
+  repositoryLink,
+  sendSlackNotification,
+} from "../slack.ts";
 
 type PullRequestContext = Context<
   | "pull_request.opened"
@@ -9,30 +16,72 @@ type PullRequestContext = Context<
   | "pull_request.ready_for_review"
 >;
 
-const comment = async (context: PullRequestContext, message: Comment) => {
-  if (isIgnoredPrBot(context.payload.pull_request.user)) {
+/** Comment on a pull request, unless its author is on the team and knows how this works */
+const commentForOutsiders = async (
+  context: PullRequestContext,
+  message: Comment,
+) => {
+  const { pull_request } = context.payload;
+
+  if (isIgnoredPrBot(pull_request.user) || isByTeam(pull_request)) {
     return;
   }
 
   await createCommentIfMissing(context, message);
 };
 
-export const opened = (context: Context<"pull_request.opened">) =>
-  comment(context, {
-    body: [
-      "Thanks for opening this pull request! A maintainer will review it before it can be merged.",
-      "",
-      "To help the review go smoothly, please check that:",
-      "",
-      "- The description explains what changed and why",
-      "- Any related issues are linked",
-      "- All automated checks pass",
+/** Announce a pull request that can be reviewed */
+const announce = async (
+  context: Context<"pull_request.opened" | "pull_request.ready_for_review">,
+  title: string,
+) => {
+  const { pull_request, repository, sender } = context.payload;
+
+  if (isIgnoredPrBot(pull_request.user)) {
+    return;
+  }
+
+  await sendSlackNotification(
+    context,
+    [
+      `${title} in ${repositoryLink(repository.full_name)}`,
+      link(
+        pull_request.html_url,
+        `#${pull_request.number}: ${pull_request.title}`,
+      ),
+      `Opened by ${accountLink(pull_request.user ?? sender)}`,
     ].join("\n"),
-    marker: "fdih-bot:pull-request-opened",
-  });
+  );
+};
+
+export const opened = async (context: Context<"pull_request.opened">) => {
+  const { pull_request } = context.payload;
+
+  await waitForAll([
+    // Drafts are announced once they are ready for review
+    ...(pull_request.draft
+      ? []
+      : [announce(context, ":twisted_rightwards_arrows: *New pull request*")]),
+
+    commentForOutsiders(context, {
+      body: [
+        isFirstContribution(pull_request)
+          ? "Welcome, and thank you for your first pull request here! We're glad you want to contribute. A maintainer will review it before it can be merged, and you can ask questions here at any time."
+          : "Thanks for opening this pull request! A maintainer will review it before it can be merged.",
+        "",
+        "To help the review go smoothly, please check that:",
+        "",
+        "- The description explains what changed and why",
+        "- Any related issues are linked",
+        "- All automated checks pass",
+      ].join("\n"),
+      marker: "fdih-bot:pull-request-opened",
+    }),
+  ]);
+};
 
 export const closed = (context: Context<"pull_request.closed">) =>
-  comment(
+  commentForOutsiders(
     context,
     context.payload.pull_request.merged
       ? {
@@ -48,7 +97,10 @@ export const closed = (context: Context<"pull_request.closed">) =>
 export const readyForReview = (
   context: Context<"pull_request.ready_for_review">,
 ) =>
-  comment(context, {
-    body: "This pull request is now ready for review. A maintainer will take a look. In the meantime, please make sure all automated checks pass.",
-    marker: "fdih-bot:pull-request-ready-for-review",
-  });
+  waitForAll([
+    announce(context, ":eyes: *Pull request ready for review*"),
+    commentForOutsiders(context, {
+      body: "This pull request is now ready for review. A maintainer will take a look. In the meantime, please make sure all automated checks pass.",
+      marker: "fdih-bot:pull-request-ready-for-review",
+    }),
+  ]);

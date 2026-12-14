@@ -18,6 +18,7 @@ default_events:
   # - commit_comment
   # - create
   # - delete
+  - dependabot_alert
   # - deployment
   # - deployment_status
   # - fork
@@ -94,9 +95,9 @@ default_permissions:
   # https://developer.github.com/v3/apps/permissions/#permission-on-repository-projects
   # repository_projects: read
 
-  # Retrieve security vulnerability alerts.
+  # Retrieve Dependabot alerts.
   # https://developer.github.com/v4/object/repositoryvulnerabilityalert/
-  # vulnerability_alerts: read
+  vulnerability_alerts: read
 
   # Commit statuses.
   # https://developer.github.com/v3/apps/permissions/#permission-on-statuses

@@ -267,6 +267,155 @@ describe("fairdataihub-bot", () => {
     });
   });
 
+  describe("edited issues", () => {
+    const COMPLETE =
+      "Steps to reproduce: X. Expected: Y. Actual: Z. Environment: macOS.";
+
+    const edit = (
+      label: string,
+      body: string,
+      changes: object = { body: {} },
+    ) =>
+      deliver({
+        id: "1",
+        name: "issues",
+        payload: {
+          action: "edited",
+          changes,
+          issue: { number: 4, user, body, labels: [{ name: label }] },
+          repository,
+          installation,
+        },
+      });
+
+    const expectComments = (label: string, body = "asking", type = "Bot") =>
+      github
+        .get(`${REPO}/issues/4/comments`)
+        .query(true)
+        .reply(200, [
+          {
+            id: 9,
+            user: { type },
+            body: `${body}\n\n<!-- fdih-bot:issues-labeled:${label} -->`,
+          },
+        ]);
+
+    const expectUpdate = () => {
+      const bodies: string[] = [];
+      github
+        .patch(`${REPO}/issues/comments/9`, ({ body }) =>
+          Boolean(bodies.push(body)),
+        )
+        .reply(200, {});
+      return bodies;
+    };
+
+    const expectLabelRemoval = (status = 200) =>
+      github
+        .delete(`${REPO}/issues/4/labels/needs-more-info`)
+        .reply(status, []);
+
+    test("updates the list of missing details", async () => {
+      expectComments("bug");
+      const updates = expectUpdate();
+
+      await edit("bug", "Steps to reproduce: X. Expected: Y.");
+
+      assertAllRequested();
+      assert.doesNotMatch(updates[0]!, /steps to reproduce/);
+      assert.match(updates[0]!, /- actual behavior/);
+      assert.match(updates[0]!, /<!-- fdih-bot:issues-labeled:bug -->$/);
+    });
+
+    for (const status of [200, 404]) {
+      test(`finishes when the details are complete and removing the label returns ${status}`, async () => {
+        expectComments("needs-more-info");
+        expectLabelRemoval(status);
+        const updates = expectUpdate();
+
+        await edit("needs-more-info", COMPLETE);
+
+        assertAllRequested();
+        assert.match(updates[0]!, /Thanks for adding the missing details/);
+      });
+    }
+
+    test("removes the label on a retry", async () => {
+      expectComments("needs-more-info");
+      expectLabelRemoval(500);
+      await assert.rejects(edit("needs-more-info", COMPLETE));
+
+      expectComments("needs-more-info");
+      expectLabelRemoval();
+      expectUpdate();
+      await edit("needs-more-info", COMPLETE);
+
+      assertAllRequested();
+    });
+
+    test("keeps the label if the details were complete before", async () => {
+      expectComments(
+        "needs-more-info",
+        "Thanks for adding the missing details! A maintainer will take a look.",
+      );
+
+      // Any other request would fail, as it is not mocked
+      await edit("needs-more-info", COMPLETE);
+
+      assertAllRequested();
+    });
+
+    test("does not touch comments of users", async () => {
+      expectComments("needs-more-info", "quote", "User");
+
+      await edit("needs-more-info", COMPLETE);
+
+      assertAllRequested();
+    });
+
+    test("ignores edits of the title and issues with other labels", async () => {
+      await edit("bug", COMPLETE, { title: {} });
+      await edit("question", COMPLETE);
+    });
+  });
+
+  describe("team members", () => {
+    for (const association of ["OWNER", "MEMBER", "COLLABORATOR"]) {
+      test(`announces items by ${association} without commenting`, async () => {
+        const messages = expectSlack(2);
+        const item = {
+          number: 1,
+          user,
+          title: "t",
+          html_url: "https://example.com",
+          author_association: association,
+        };
+
+        for (const [name, key] of [
+          ["issues", "issue"],
+          ["pull_request", "pull_request"],
+        ] as const) {
+          for (const action of ["opened", "closed"]) {
+            await deliver({
+              id: `${name}-${action}`,
+              name,
+              payload: {
+                action,
+                [key]: item,
+                repository,
+                installation,
+                sender: account,
+              },
+            });
+          }
+        }
+
+        assertAllRequested();
+        assert.equal(messages.length, 2);
+      });
+    }
+  });
+
   describe("pull requests", () => {
     const send = (action: string, pullRequest: object) =>
       deliver({
@@ -298,10 +447,56 @@ describe("fairdataihub-bot", () => {
 
     test("ignores renovate", async () => {
       const comments = expectComment(2);
+      const messages = expectSlack();
 
       await send("opened", { user: renovate });
 
       assert.equal(comments.length, 0);
+      assert.equal(messages.length, 0);
+    });
+
+    for (const [action, title] of [
+      ["opened", ":twisted_rightwards_arrows: *New pull request*"],
+      ["ready_for_review", ":eyes: *Pull request ready for review*"],
+    ] as const) {
+      test(`announces a pull request when it is ${action}`, async () => {
+        const messages = expectSlack();
+        expectComment(2);
+
+        await send(action, {
+          draft: false,
+          title: "Fix <b>",
+          html_url: "https://example.com",
+        });
+
+        assertAllRequested();
+        assert.equal(
+          messages[0]!.text,
+          [
+            `${title} in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>`,
+            "<https://example.com|#2: Fix &lt;b&gt;>",
+            "Opened by <https://github.com/contributor|contributor>",
+          ].join("\n"),
+        );
+      });
+    }
+
+    test("does not announce drafts", async () => {
+      const messages = expectSlack();
+      const comments = expectComment(2);
+
+      await send("opened", { draft: true });
+
+      assert.equal(messages.length, 0);
+      assert.equal(comments.length, 1);
+    });
+
+    test("welcomes first-time contributors", async () => {
+      const comments = expectComment(2);
+
+      await send("opened", { author_association: "FIRST_TIME_CONTRIBUTOR" });
+
+      assert.match(comments[0]!, /your first pull request here/);
     });
   });
 
@@ -458,6 +653,125 @@ describe("fairdataihub-bot", () => {
         assert.match(messages[0]!.text, expected);
       });
     }
+  });
+
+  describe("security and visibility", () => {
+    for (const [action, expected] of [
+      ["publicized", /\*Repository made public\* .*testing-things> by /],
+      ["archived", /\*Repository archived\* .*testing-things> by /],
+      ["deleted", /\*Repository deleted\* fairdataihub\/testing-things by /],
+    ] as const) {
+      test(`announces that a repository was ${action}`, async () => {
+        const messages = expectSlack();
+
+        await deliver({
+          id: "1",
+          name: "repository",
+          payload: { action, repository, installation, sender: account },
+        });
+
+        assertAllRequested();
+        assert.match(messages[0]!.text, expected);
+      });
+    }
+
+    const transfer = (from: object, to: string) =>
+      deliver({
+        id: "1",
+        name: "repository",
+        payload: {
+          action: "transferred",
+          changes: { owner: { from } },
+          repository: {
+            ...repository,
+            full_name: `${to}/testing-things`,
+            owner: { login: to },
+          },
+          installation,
+          sender: account,
+        },
+      });
+
+    for (const [direction, from, to, expected] of [
+      [
+        "into",
+        { user: { login: "someone" } },
+        "fairdataihub",
+        /from someone to .*fairdataihub\/testing-things>/,
+      ],
+      [
+        "out of",
+        { organization: { login: "fairdataihub" } },
+        "someone",
+        /from fairdataihub to .*someone\/testing-things>/,
+      ],
+    ] as const) {
+      test(`announces a transfer ${direction} the organization`, async () => {
+        const messages = expectSlack();
+
+        await transfer(from, to);
+
+        assertAllRequested();
+        assert.match(messages[0]!.text, expected);
+      });
+    }
+
+    test("ignores transfers between other owners", async () => {
+      const messages = expectSlack();
+
+      await transfer({ user: { login: "someone" } }, "someone-else");
+
+      assert.equal(messages.length, 0);
+    });
+
+    const alert = (action: string, severity: string) =>
+      deliver({
+        id: "1",
+        name: "dependabot_alert",
+        payload: {
+          action,
+          alert: {
+            html_url: "https://example.com/alert",
+            dependency: {
+              package: { name: "lodash" },
+              manifest_path: "pnpm-lock.yaml",
+            },
+            security_advisory: { severity, summary: "Bad <input>" },
+          },
+          repository,
+          installation,
+          sender: account,
+        },
+      });
+
+    for (const [action, severity, name] of [
+      ["created", "critical", "Critical"],
+      ["reintroduced", "high", "High"],
+    ] as const) {
+      test(`announces a ${severity} alert that was ${action}`, async () => {
+        const messages = expectSlack();
+
+        await alert(action, severity);
+
+        assertAllRequested();
+        assert.equal(
+          messages[0]!.text,
+          [
+            `:rotating_light: *${name} severity Dependabot alert* in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>`,
+            "<https://example.com/alert|Bad &lt;input&gt;>",
+            "lodash in pnpm-lock.yaml",
+          ].join("\n"),
+        );
+      });
+    }
+
+    test("ignores alerts of lower severity", async () => {
+      const messages = expectSlack();
+
+      await alert("created", "medium");
+
+      assert.equal(messages.length, 0);
+    });
   });
 
   describe("failures", () => {

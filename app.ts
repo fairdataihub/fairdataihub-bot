@@ -5,6 +5,7 @@ import { isAllowedOwner } from "./src/filters.ts";
 import * as issues from "./src/handlers/issues.ts";
 import * as pullRequests from "./src/handlers/pull-requests.ts";
 import * as repositories from "./src/handlers/repositories.ts";
+import * as security from "./src/handlers/security.ts";
 
 type EventName = Context["name"];
 
@@ -12,6 +13,12 @@ type EventName = Context["name"];
 interface EventSource {
   repository?: { name: string; owner: { login: string } };
   installation?: { account?: { login?: string } };
+  /** Previous owner of a transferred repository */
+  changes?: {
+    owner?: {
+      from: { organization?: { login: string }; user?: { login: string } };
+    };
+  };
 }
 
 /** Register a handler that runs once per delivery, for allowed organizations only */
@@ -21,10 +28,16 @@ const handle = <E extends EventName>(
   handler: (context: Context<E>) => Promise<void>,
 ) => {
   app.on(event, async (context) => {
-    const { repository, installation } = context.payload as EventSource;
+    const { repository, installation, changes } =
+      context.payload as EventSource;
     const owner = repository?.owner.login ?? installation?.account?.login;
 
-    if (!isAllowedOwner(owner)) {
+    const previous = changes?.owner?.from;
+    const previousOwner =
+      previous?.organization?.login ?? previous?.user?.login;
+
+    // Repositories that leave an allowed organization matter too
+    if (!isAllowedOwner(owner) && !isAllowedOwner(previousOwner)) {
       return;
     }
 
@@ -49,6 +62,7 @@ export default (app: Probot) => {
   handle(app, "issues.opened", issues.opened);
   handle(app, "issues.closed", issues.closed);
   handle(app, "issues.labeled", issues.labeled);
+  handle(app, "issues.edited", issues.edited);
   handle(app, "pull_request.opened", pullRequests.opened);
   handle(app, "pull_request.closed", pullRequests.closed);
   handle(app, "pull_request.ready_for_review", pullRequests.readyForReview);
@@ -57,6 +71,12 @@ export default (app: Probot) => {
   handle(app, "fork", repositories.forked);
   handle(app, "release.published", repositories.releasePublished);
   handle(app, "repository.created", repositories.created);
+  handle(app, "repository.publicized", repositories.publicized);
+  handle(app, "repository.archived", repositories.archived);
+  handle(app, "repository.transferred", repositories.transferred);
+  handle(app, "repository.deleted", repositories.deleted);
+  handle(app, "dependabot_alert.created", security.dependabotAlert);
+  handle(app, "dependabot_alert.reintroduced", security.dependabotAlert);
   handle(app, "installation.created", repositories.appInstalled);
   handle(
     app,

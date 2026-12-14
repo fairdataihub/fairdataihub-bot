@@ -2,19 +2,13 @@ import type { Context } from "probot";
 
 import { forEachInOrder, logOrThrow, waitForAll } from "../errors.ts";
 import { addReactionsToRelease, welcomeRepository } from "../github.ts";
-import { link, sendSlackNotification } from "../slack.ts";
-
-interface Account {
-  login: string;
-  html_url?: string;
-}
-
-const accountLink = ({ login, html_url }: Account) =>
-  link(html_url ?? `https://github.com/${login}`, login);
-
-/** Link to a repository by its full name. Installation payloads have no URL for it. */
-const repositoryLink = (fullName: string) =>
-  link(`https://github.com/${fullName}`, fullName);
+import {
+  accountLink,
+  escapeMrkdwn,
+  link,
+  repositoryLink,
+  sendSlackNotification,
+} from "../slack.ts";
 
 export const starred = async (context: Context<"star.created">) => {
   const { repository, sender } = context.payload;
@@ -85,6 +79,46 @@ export const created = async (context: Context<"repository.created">) => {
       `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
     ),
   ]);
+};
+
+export const publicized = async (context: Context<"repository.publicized">) => {
+  const { repository, sender } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:unlock: *Repository made public* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+  );
+};
+
+export const archived = async (context: Context<"repository.archived">) => {
+  const { repository, sender } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:file_cabinet: *Repository archived* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+  );
+};
+
+export const transferred = async (
+  context: Context<"repository.transferred">,
+) => {
+  const { changes, repository, sender } = context.payload;
+  const { organization, user } = changes.owner.from;
+  const previousOwner = organization?.login ?? user?.login ?? "unknown";
+
+  await sendSlackNotification(
+    context,
+    `:truck: *Repository transferred* from ${escapeMrkdwn(previousOwner)} to ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+  );
+};
+
+export const deleted = async (context: Context<"repository.deleted">) => {
+  const { repository, sender } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:wastebasket: *Repository deleted* ${escapeMrkdwn(repository.full_name)} by ${accountLink(sender)}`,
+  );
 };
 
 const welcomeInstalledRepositories = async (

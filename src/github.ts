@@ -21,17 +21,26 @@ export const RELEASE_REACTIONS = ["+1", "heart", "hooray", "rocket"] as const;
 export const createPatOctokit = () =>
   process.env.GITHUB_PAT ? new Octokit({ auth: process.env.GITHUB_PAT }) : null;
 
+const markerText = (marker: string) => `<!-- ${marker} -->`;
+
+const renderComment = ({ body, marker }: Comment) =>
+  `${body}\n\n${markerText(marker)}`;
+
+const listComments = (context: Context) =>
+  context.octokit.paginate(context.octokit.rest.issues.listComments, {
+    ...context.issue(),
+    per_page: 100,
+  });
+
 /**
  * Comment on the issue or pull request of the event, at most once per marker.
  */
 export const createCommentIfMissing = async (
   context: Context,
-  { body, marker }: Comment,
+  comment: Comment,
 ) => {
-  const { issues } = context.octokit.rest;
+  const { marker } = comment;
   const target = context.issue();
-  const markerText = `<!-- ${marker} -->`;
-
   const { owner, repo, issue_number } = target;
 
   // Without this, simultaneous events could all see that the comment is missing and create it
@@ -39,21 +48,65 @@ export const createCommentIfMissing = async (
     `comment:${owner}/${repo}#${issue_number}:${marker}`,
     context.log,
     async () => {
-      const comments = await context.octokit.paginate(issues.listComments, {
-        ...target,
-        per_page: 100,
-      });
+      const comments = await listComments(context);
 
-      if (comments.some((comment) => comment.body?.includes(markerText))) {
+      if (comments.some(({ body }) => body?.includes(markerText(marker)))) {
         return;
       }
 
-      await issues.createComment({
+      await context.octokit.rest.issues.createComment({
         ...target,
-        body: `${body}\n\n${markerText}`,
+        body: renderComment(comment),
       });
     },
   );
+};
+
+/**
+ * Change a comment that the bot made earlier, if it exists and says something else.
+ * @param beforeUpdate runs first, so that it is repeated if the update has to be retried
+ */
+export const updateCommentIfChanged = async (
+  context: Context,
+  comment: Comment,
+  beforeUpdate?: () => Promise<void>,
+) => {
+  const body = renderComment(comment);
+  const comments = await listComments(context);
+
+  // The bot could also edit comments of users, who may have quoted the marker
+  const existing = comments.find(
+    ({ user, body }) =>
+      user?.type === "Bot" && body?.endsWith(markerText(comment.marker)),
+  );
+
+  if (!existing || existing.body === body) {
+    return;
+  }
+
+  await beforeUpdate?.();
+  await context.octokit.rest.issues.updateComment({
+    ...context.repo(),
+    comment_id: existing.id,
+    body,
+  });
+};
+
+/** Remove a label from the issue of the event */
+export const removeLabel = async (context: Context, name: string) => {
+  const target = context.issue();
+
+  try {
+    await context.octokit.rest.issues.removeLabel({ ...target, name });
+  } catch (error) {
+    // Someone else may have removed it in the meantime
+    logOrThrow(
+      error,
+      context.log,
+      { ...target, name },
+      "Failed to remove label",
+    );
+  }
 };
 
 /** Star a repository. Only user accounts can star, so this needs GITHUB_PAT. */
