@@ -50,9 +50,8 @@ const handle = <E extends EventName>(
 /** This is the main entrypoint to your Probot app */
 export default (app: Probot) => {
   if (process.env.NODE_ENV === "production" && !process.env.WEBHOOK_SECRET) {
-    app.log.warn(
-      "WEBHOOK_SECRET is not set; Probot falls back to a publicly known default, so webhooks can be forged",
-    );
+    // Probot would fall back to a publicly known secret, so anyone could forge webhooks
+    throw new Error("WEBHOOK_SECRET is required in production");
   }
 
   handle(app, "issues.opened", issues.opened);

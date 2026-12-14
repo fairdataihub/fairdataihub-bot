@@ -117,6 +117,29 @@ describe("fairdataihub-bot", () => {
 
   const assertAllRequested = () => assert.deepEqual(nock.pendingMocks(), []);
 
+  test("refuses to load in production without a webhook secret", async (t) => {
+    const { NODE_ENV, WEBHOOK_SECRET } = process.env;
+    t.after(() => {
+      for (const [key, value] of Object.entries({ NODE_ENV, WEBHOOK_SECRET })) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    });
+
+    process.env.NODE_ENV = "production";
+    delete process.env.WEBHOOK_SECRET;
+    await assert.rejects(
+      async () => probot.load(app),
+      /WEBHOOK_SECRET is required/,
+    );
+
+    process.env.WEBHOOK_SECRET = "secret";
+    await probot.load(app);
+  });
+
   describe("issues", () => {
     test("comments when an issue is opened", async () => {
       const comments = expectComment(1);

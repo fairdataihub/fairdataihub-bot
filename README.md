@@ -45,7 +45,7 @@ Variables can be set in the environment or in a `.env` file.
 
 - `APP_ID` (required): ID of the GitHub App.
 - `PRIVATE_KEY` (required): Private key of the GitHub App, in PEM format.
-- `WEBHOOK_SECRET` (required in production): Webhook secret of the GitHub App. Without it, Probot uses a publicly known default and webhooks can be forged.
+- `WEBHOOK_SECRET` (required in production): Webhook secret of the GitHub App. The bot refuses to start in production without it, because Probot would use a publicly known default and webhooks could be forged.
 - `SLACK_WEBHOOK_URL` (optional): Slack incoming webhook URL for notifications.
 - `GITHUB_PAT` (optional): Personal access token used to star repositories, which GitHub Apps cannot do, and as a fallback for release reactions.
 - `WEBHOOK_DEDUP_REDIS_URL` (optional): Redis connection string for cross-instance webhook de-duplication.
