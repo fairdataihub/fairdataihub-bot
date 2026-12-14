@@ -38,17 +38,16 @@ default_events:
   - pull_request
 # - pull_request_review
 # - pull_request_review_comment
-  - push
+# - push
   - release
   - repository
 # - repository_import
 # - status
 # - team
 # - team_add
-  - watch
+  - star
   - fork
-  - installation
-  - installation_repositories
+# installation and installation_repositories are always delivered and cannot be listed here
 
 # The set of permissions needed by the GitHub App. The format of the object uses
 # the permission name for the key (for example, issues) and the access type for
@@ -86,9 +85,6 @@ default_permissions:
   # Pull requests and related comments, assignees, labels, milestones, and merges.
   # https://developer.github.com/v3/apps/permissions/#permission-on-pull-requests
   pull_requests: read
-
-  # Add reactions to release entries.
-  reactions: write
 
   # Manage the post-receive hooks for a repository.
   # https://developer.github.com/v3/apps/permissions/#permission-on-repository-hooks

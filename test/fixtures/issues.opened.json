@@ -2,6 +2,8 @@
   "action": "opened",
   "issue": {
     "number": 1,
+    "title": "Something is broken",
+    "html_url": "https://github.com/fairdataihub/testing-things/issues/1",
     "user": {
       "login": "hiimbex"
     }
@@ -10,9 +12,15 @@
     "name": "testing-things",
     "owner": {
       "login": "fairdataihub"
-    }
+    },
+    "full_name": "fairdataihub/testing-things",
+    "html_url": "https://github.com/fairdataihub/testing-things"
   },
   "installation": {
     "id": 2
+  },
+  "sender": {
+    "login": "hiimbex",
+    "html_url": "https://github.com/hiimbex"
   }
 }

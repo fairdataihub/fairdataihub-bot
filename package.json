@@ -2,9 +2,10 @@
   "name": "fairdataihub-bot",
   "version": "0.0.9",
   "private": true,
+  "type": "module",
   "description": "helper bot for fairdataihub",
   "author": "megasanjay",
-  "license": "ISC",
+  "license": "MIT",
   "homepage": "https://github.com/fairdataihub/fairdataihub-bot",
   "keywords": [
     "probot",
@@ -13,30 +14,31 @@
   ],
   "packageManager": "pnpm@12.6.0",
   "scripts": {
-    "start": "probot run ./app.js",
-    "test": "jest"
+    "start": "probot run ./app.ts",
+    "test": "node --test",
+    "lint": "eslint .",
+    "format": "prettier --write \"**/*.{js,ts}\"",
+    "format:check": "prettier --check \"**/*.{js,ts}\"",
+    "backfill": "node --env-file-if-exists=.env scripts/pre.ts",
+    "typecheck": "tsc"
   },
   "dependencies": {
     "@octokit/rest": "22.0.1",
-    "dotenv": "18.0.10",
     "probot": "14.3.7",
     "redis": "6.4.0"
   },
   "devDependencies": {
-    "@fairdataihub/config": "2.2.3",
+    "@eslint/js": "10.0.1",
+    "@types/node": "24.19.5",
     "eslint": "10.17.0",
-    "eslint-config-prettier": "10.2.0",
-    "eslint-plugin-prettier": "5.5.7",
-    "jest": "30.5.2",
+    "globals": "17.15.0",
     "nock": "15.0.7",
     "prettier": "3.10.2",
-    "prettier-plugin-tailwindcss": "0.8.1",
-    "smee-client": "5.0.0"
+    "smee-client": "5.0.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
   },
   "engines": {
-    "node": ">= 24"
-  },
-  "jest": {
-    "testEnvironment": "node"
+    "node": ">= 24.12"
   }
 }

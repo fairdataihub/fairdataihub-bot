@@ -30,16 +30,28 @@ pnpm install
 
 # Run the bot
 pnpm start
+
+# Run the tests, type checker and linter
+pnpm test
+pnpm typecheck
+pnpm lint
 ```
+
+The bot is written in TypeScript. Node.js runs it directly by stripping the types, so there is no build step, but it needs Node.js 24.12 or newer.
 
 ## Environment Variables
 
-- `SLACK_WEBHOOK_URL` (optional): Slack incoming webhook URL for notifications.
-- `GITHUB_PAT` (optional): Personal access token fallback used when some repository actions fail with installation tokens.
-- `WEBHOOK_DEDUP_REDIS_URL` (optional): Redis connection string for cross-instance webhook de-duplication.
-- `REDIS_URL` (optional): Fallback Redis connection string if `WEBHOOK_DEDUP_REDIS_URL` is not set.
+Variables can be set in the environment or in a `.env` file.
 
-If no Redis URL is configured, the bot uses in-memory de-duplication. This works in single-instance deployments but does not prevent duplicates across multiple instances.
+- `APP_ID` (required): ID of the GitHub App.
+- `PRIVATE_KEY` (required): Private key of the GitHub App, in PEM format.
+- `WEBHOOK_SECRET` (required in production): Webhook secret of the GitHub App. The bot refuses to start in production without it, because Probot would use a publicly known default and webhooks could be forged.
+- `SLACK_WEBHOOK_URL` (optional): Slack incoming webhook URL for notifications.
+- `GITHUB_PAT` (optional): Personal access token used to star repositories, which GitHub Apps cannot do, and as a fallback for release reactions.
+- `WEBHOOK_DEDUP_REDIS_URL` (optional): Redis connection string for cross-instance webhook de-duplication.
+- `REDIS_URL` (optional): Fallback Redis connection string if `WEBHOOK_DEDUP_REDIS_URL` is not set. Probot also reads this variable and then uses `ioredis` for request throttling, which it downloads at startup if it is not installed. Prefer `WEBHOOK_DEDUP_REDIS_URL` if you only need de-duplication.
+
+If no Redis URL is configured, or Redis is unavailable, the bot uses in-memory de-duplication. This works in single-instance deployments but does not prevent duplicates across multiple instances.
 
 ## Docker
 
@@ -48,8 +60,12 @@ If no Redis URL is configured, the bot uses in-memory de-duplication. This works
 docker build -t fairdataihub-bot .
 
 # 2. Start container
-docker run -e APP_ID=<app-id> -e PRIVATE_KEY=<pem-value> fairdataihub-bot
+docker run -p 3000:3000 -e APP_ID=<app-id> -e PRIVATE_KEY=<pem-value> -e WEBHOOK_SECRET=<secret> fairdataihub-bot
 ```
+
+## Backfill
+
+`pnpm backfill` stars every repository in the fairdataihub organization and reacts to all of their releases as the `GITHUB_PAT` user. It is only needed once, when setting up the bot.
 
 ## Contributing
 

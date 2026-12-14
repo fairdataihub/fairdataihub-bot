@@ -1,0 +1,146 @@
+import type { Context } from "probot";
+
+import { forEachInOrder, logOrThrow, waitForAll } from "../errors.ts";
+import { addReactionsToRelease, welcomeRepository } from "../github.ts";
+import { link, sendSlackNotification } from "../slack.ts";
+
+interface Account {
+  login: string;
+  html_url?: string;
+}
+
+const accountLink = ({ login, html_url }: Account) =>
+  link(html_url ?? `https://github.com/${login}`, login);
+
+/** Link to a repository by its full name. Installation payloads have no URL for it. */
+const repositoryLink = (fullName: string) =>
+  link(`https://github.com/${fullName}`, fullName);
+
+export const starred = async (context: Context<"star.created">) => {
+  const { repository, sender } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:star: *New star* on ${repositoryLink(repository.full_name)} from ${accountLink(sender)}`,
+  );
+};
+
+export const unstarred = async (context: Context<"star.deleted">) => {
+  const { repository, sender } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:heavy_minus_sign: *Star removed* from ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+  );
+};
+
+export const forked = async (context: Context<"fork">) => {
+  const { repository, forkee } = context.payload;
+
+  await sendSlackNotification(
+    context,
+    `:fork_and_knife: *New fork* of ${repositoryLink(repository.full_name)}: ${repositoryLink(forkee.full_name)}`,
+  );
+};
+
+export const releasePublished = async (
+  context: Context<"release.published">,
+) => {
+  const { release, repository } = context.payload;
+
+  // SODA beta releases are frequent, so they are not announced
+  if (
+    repository.name === "SODA-for-SPARC" &&
+    release.name?.toLowerCase().includes("beta")
+  ) {
+    return;
+  }
+
+  await waitForAll([
+    addReactionsToRelease(context, {
+      ...context.repo(),
+      releaseId: release.id,
+    }),
+    sendSlackNotification(
+      context,
+      [
+        `:rocket: *New ${release.prerelease ? "pre-release" : "release"}* of ${repositoryLink(repository.full_name)}`,
+        link(release.html_url, release.name || release.tag_name),
+      ].join("\n"),
+    ),
+  ]);
+};
+
+export const created = async (context: Context<"repository.created">) => {
+  const { repository, sender } = context.payload;
+
+  if (repository.fork) {
+    return;
+  }
+
+  await waitForAll([
+    welcomeRepository(context, context.repo()),
+    sendSlackNotification(
+      context,
+      `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
+    ),
+  ]);
+};
+
+const welcomeInstalledRepositories = async (
+  context: Context<"installation.created" | "installation_repositories.added">,
+  { title, repositories }: { title: string; repositories: { name: string }[] },
+) => {
+  const { account } = context.payload.installation;
+
+  // Enterprise accounts have no login and no repositories
+  if (!account || !("login" in account)) {
+    return;
+  }
+
+  const owner = account.login;
+
+  await forEachInOrder(repositories, async ({ name: repo }) => {
+    try {
+      // Installation payloads do not say whether a repository is a fork
+      const { data: repository } = await context.octokit.rest.repos.get({
+        owner,
+        repo,
+      });
+
+      if (repository.fork) {
+        return;
+      }
+
+      await waitForAll([
+        welcomeRepository(context, { owner, repo }),
+        sendSlackNotification(
+          context,
+          `${title} ${repositoryLink(`${owner}/${repo}`)}`,
+          repo,
+        ),
+      ]);
+    } catch (error) {
+      logOrThrow(
+        error,
+        context.log,
+        { owner, repo },
+        "Failed to process installed repository",
+      );
+    }
+  });
+};
+
+export const appInstalled = (context: Context<"installation.created">) =>
+  welcomeInstalledRepositories(context, {
+    title: ":robot_face: *Bot installed* on",
+    repositories: context.payload.repositories ?? [],
+  });
+
+export const addedToInstallation = (
+  context: Context<"installation_repositories.added">,
+) =>
+  welcomeInstalledRepositories(context, {
+    title: ":heavy_plus_sign: *Bot added* to",
+    repositories: context.payload.repositories_added,
+  });
