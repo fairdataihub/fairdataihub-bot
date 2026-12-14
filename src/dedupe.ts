@@ -1,101 +1,90 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 import type { Logger } from "probot";
 import { createClient } from "redis";
 
-const DELIVERY_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const REDIS_CONNECT_TIMEOUT_MS = 2000;
 
+/**
+ * While a task runs, its claim in Redis is only valid for this long and is renewed regularly.
+ * If the process crashes, the claim lapses and the task can be retried.
+ */
+const LEASE_MS = 30 * 1000;
+const RENEW_INTERVAL_MS = LEASE_MS / 3;
+
+/** Claim a key or extend the claim, unless someone else has it */
+const HOLD_SCRIPT = `
+local owner = redis.call("GET", KEYS[1])
+if owner and owner ~= ARGV[1] then return 0 end
+redis.call("SET", KEYS[1], ARGV[1], "PX", ARGV[2])
+return 1`;
+
+/** Delete a key, unless someone else has claimed it since */
+const RELEASE_SCRIPT = `
+if redis.call("GET", KEYS[1]) ~= ARGV[1] then return 0 end
+return redis.call("DEL", KEYS[1])`;
+
 interface Claim {
-  claimedAt: number;
-  /**
-   * - `claiming`: waiting for Redis to accept the claim
-   * - `local`: only held here, because Redis is missing or unavailable
-   * - `redis`: Redis has the key, or may have it if the connection broke while setting it
-   * - `released`: given up here, but the key still has to be deleted from Redis
-   */
-  state: "claiming" | "local" | "redis" | "released";
+  /** Identifies the owner of the key in Redis */
+  token: string;
+  state: "running" | "done" | "released";
+  /** When to forget the claim. Running claims are kept until they finish. */
+  expiresAt: number;
 }
 
 type RedisClient = ReturnType<typeof createClient>;
 
 /**
- * Every claim of this instance by delivery ID, including those in Redis. This keeps claims
- * consistent when Redis goes away or comes back between a delivery and its retry.
+ * Every claim of this instance, including those in Redis. This keeps claims consistent when
+ * Redis goes away or comes back, and is all there is when Redis is not configured.
  */
 const claims = new Map<string, Claim>();
 
 let client: RedisClient | undefined;
 let firstConnection: Promise<void> | undefined;
 
-const redisKey = (deliveryId: string) => `fdih-bot:delivery:${deliveryId}`;
+const hold = async (redis: RedisClient, key: string, claim: Claim) => {
+  const ttl =
+    claim.state === "running"
+      ? LEASE_MS
+      : Math.max(claim.expiresAt - Date.now(), 1);
+
+  const held = await redis.eval(HOLD_SCRIPT, {
+    keys: [`fdih-bot:once:${key}`],
+    arguments: [claim.token, String(ttl)],
+  });
+
+  return held === 1;
+};
 
 const removeExpiredClaims = () => {
-  for (const [id, { claimedAt }] of claims) {
-    if (Date.now() - claimedAt >= DELIVERY_TTL_MS) {
-      claims.delete(id);
+  for (const [key, { state, expiresAt }] of claims) {
+    if (state !== "running" && Date.now() >= expiresAt) {
+      claims.delete(key);
     }
   }
 };
 
-/** Delete the key of a released claim. It stays `released` on failure, to be retried later. */
-const deleteReleased = async (
-  redis: RedisClient,
-  deliveryId: string,
-  claim: Claim,
-) => {
-  await redis.del(redisKey(deliveryId));
-
-  // A retry may have claimed the delivery again in the meantime
-  if (claims.get(deliveryId) === claim) {
-    claims.delete(deliveryId);
-  }
-};
-
-/** Share a claim that was made while Redis was unavailable with the other instances */
-const publishLocal = async (
-  redis: RedisClient,
-  deliveryId: string,
-  claim: Claim,
-) => {
-  claim.state = "redis";
-  const remaining = claim.claimedAt + DELIVERY_TTL_MS - Date.now();
-
-  try {
-    await redis.set(redisKey(deliveryId), "1", {
-      condition: "NX",
-      expiration: { type: "PX", value: Math.max(remaining, 1) },
-    });
-  } catch (error) {
-    if (claim.state === "redis") {
-      claim.state = "local";
-    }
-    throw error;
-  }
-};
-
-/** Bring Redis up to date with what happened while it was unavailable */
-const syncClaims = async (redis: RedisClient, log: Logger) => {
+/** Share claims that were made while Redis was unavailable with the other instances */
+const publishClaims = async (redis: RedisClient, log: Logger) => {
   removeExpiredClaims();
 
   const results = await Promise.allSettled(
-    [...claims].map(async ([id, claim]) => {
-      if (claim.state === "released") {
-        await deleteReleased(redis, id, claim);
-      } else if (claim.state === "local") {
-        await publishLocal(redis, id, claim);
-      }
-    }),
+    [...claims]
+      .filter(([, { state }]) => state !== "released")
+      .map(([key, claim]) => hold(redis, key, claim)),
   );
 
   const failed = results.filter(({ status }) => status === "rejected").length;
   if (failed > 0) {
-    log.warn({ failed }, "Failed to sync webhook deliveries to Redis");
+    log.warn({ failed }, "Failed to share claims with Redis");
   }
 };
 
 /**
- * Get a Redis client that is ready for commands, or null to use the in-memory fallback.
+ * Get a Redis client that is ready for commands, or null to rely on this instance's claims.
  * The client reconnects in the background, so it is picked up again once Redis recovers.
  */
 const getReadyClient = async (log: Logger) => {
@@ -112,7 +101,7 @@ const getReadyClient = async (log: Logger) => {
         url,
         disableOfflineQueue: true,
       });
-      redis.on("ready", () => void syncClaims(redis, log));
+      redis.on("ready", () => void publishClaims(redis, log));
       client = redis;
     } catch (error) {
       log.error({ err: error }, "Failed to create Redis dedupe client");
@@ -138,92 +127,96 @@ const getReadyClient = async (log: Logger) => {
   return client?.isReady ? client : null;
 };
 
-/**
- * Claim a webhook delivery so that it is only handled once.
- * @returns false if the delivery was already claimed
- */
-export const claimDelivery = async (
-  deliveryId: string,
-  log: Logger,
-): Promise<boolean> => {
-  if (!deliveryId) {
-    return true;
-  }
-
-  removeExpiredClaims();
-
-  const previous = claims.get(deliveryId);
-  if (previous && previous.state !== "released") {
-    log.info({ deliveryId }, "Skipping duplicate webhook delivery");
-    return false;
-  }
-
-  // The key of a released claim may still be in Redis, but it is ours to take over
-  const ownsKey = previous !== undefined;
-  const claim: Claim = { claimedAt: Date.now(), state: "claiming" };
-  claims.set(deliveryId, claim);
-
+/** Hold a claim in Redis, if it is available. Returns false if someone else has the key. */
+const holdIfAvailable = async (key: string, claim: Claim, log: Logger) => {
   const redis = await getReadyClient(log);
-  if (!redis) {
-    claim.state = ownsKey ? "redis" : "local";
+
+  // The claim may have been released while waiting for the connection
+  if (!redis || claim.state === "released") {
     return true;
   }
-
-  claim.state = "redis";
 
   try {
-    const claimed = await redis.set(redisKey(deliveryId), "1", {
-      condition: ownsKey ? undefined : "NX",
-      expiration: { type: "PX", value: DELIVERY_TTL_MS },
-    });
-
-    if (!claimed) {
-      // Another instance has it. Forget it here, so that a retry can be claimed if that one fails.
-      claims.delete(deliveryId);
-      log.info({ deliveryId }, "Skipping duplicate webhook delivery (redis)");
-      return false;
-    }
+    return await hold(redis, key, claim);
   } catch (error) {
-    log.warn(
-      { err: error, deliveryId },
-      "Redis dedupe failed; using in-memory fallback",
-    );
+    log.warn({ err: error, key }, "Redis failed; relying on local claims");
+    return true;
   }
+};
 
-  return true;
+const release = async (key: string, claim: Claim, log: Logger) => {
+  // If Redis cannot be reached, the key lapses with its lease. Until then, the claim is kept
+  // so that a retry on this instance can take over its token.
+  claim.state = "released";
+  claim.expiresAt = Date.now() + LEASE_MS;
+
+  const redis = await getReadyClient(log);
+
+  try {
+    await redis?.eval(RELEASE_SCRIPT, {
+      keys: [`fdih-bot:once:${key}`],
+      arguments: [claim.token],
+    });
+  } catch (error) {
+    log.warn({ err: error, key }, "Failed to release claim in Redis");
+  }
 };
 
 /**
- * Give up a claim after a failure so that the delivery can be retried. Never throws.
- * If Redis is unavailable, the key is deleted once it is back.
+ * Run a task unless it is already running or was done before, here or on another instance.
+ * A task that fails can run again.
+ * @param key identifies the task
+ * @param ttl how long to remember that the task is done
+ * @returns whether the task ran
  */
-export const releaseDelivery = async (deliveryId: string, log: Logger) => {
-  const claim = claims.get(deliveryId);
+export const runOnce = async (
+  key: string,
+  log: Logger,
+  task: () => Promise<void>,
+  ttl = DEFAULT_TTL_MS,
+): Promise<boolean> => {
+  removeExpiredClaims();
 
-  if (!claim) {
-    return;
+  const previous = claims.get(key);
+  if (previous && previous.state !== "released") {
+    log.info({ key }, "Skipping duplicate");
+    return false;
   }
 
-  if (claim.state !== "redis") {
-    claims.delete(deliveryId);
-    return;
+  const claim: Claim = {
+    token: previous?.token ?? randomUUID(),
+    state: "running",
+    expiresAt: 0,
+  };
+  claims.set(key, claim);
+
+  if (!(await holdIfAvailable(key, claim, log))) {
+    // Forget it here, so that a retry can run on this instance if the other one fails
+    claims.delete(key);
+    log.info({ key }, "Skipping duplicate of another instance");
+    return false;
   }
 
-  claim.state = "released";
-
-  const redis = await getReadyClient(log);
-  if (!redis) {
-    return;
-  }
+  const renewal = setInterval(async () => {
+    if (!(await holdIfAvailable(key, claim, log))) {
+      log.warn({ key }, "Another instance took over a claim that lapsed");
+    }
+  }, RENEW_INTERVAL_MS);
 
   try {
-    await deleteReleased(redis, deliveryId, claim);
+    await task();
   } catch (error) {
-    log.warn(
-      { err: error, deliveryId },
-      "Failed to release webhook delivery in Redis; will retry on reconnect",
-    );
+    clearInterval(renewal);
+    await release(key, claim, log);
+    throw error;
   }
+
+  clearInterval(renewal);
+  claim.state = "done";
+  claim.expiresAt = Date.now() + ttl;
+  await holdIfAvailable(key, claim, log);
+
+  return true;
 };
 
 export const closeDedupe = () => {

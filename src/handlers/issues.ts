@@ -1,5 +1,6 @@
 import type { Context } from "probot";
 
+import { waitForAll } from "../errors.ts";
 import { isIgnoredIssueBot, isStatusRepo } from "../filters.ts";
 import { createCommentIfMissing } from "../github.ts";
 import { escapeMrkdwn, sendSlackNotification } from "../slack.ts";
@@ -49,34 +50,36 @@ export const opened = async (context: Context<"issues.opened">) => {
     return;
   }
 
-  await sendSlackNotification(context.log, [
-    {
-      type: "header",
-      text: {
-        type: "plain_text",
-        text: `New issue opened in ${repository.full_name}`,
-        emoji: true,
+  await waitForAll([
+    sendSlackNotification(context, [
+      {
+        type: "header",
+        text: {
+          type: "plain_text",
+          text: `New issue opened in ${repository.full_name}`,
+          emoji: true,
+        },
       },
-    },
-    { type: "divider" },
-    {
-      type: "section",
-      text: {
-        type: "mrkdwn",
-        text: `*Issue title:* ${escapeMrkdwn(issue.title)}`,
-        verbatim: true,
+      { type: "divider" },
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*Issue title:* ${escapeMrkdwn(issue.title)}`,
+          verbatim: true,
+        },
       },
-    },
-    {
-      type: "section",
-      text: { type: "mrkdwn", text: `*Issue Link:* ${issue.html_url}` },
-    },
-  ]);
+      {
+        type: "section",
+        text: { type: "mrkdwn", text: `*Issue Link:* ${issue.html_url}` },
+      },
+    ]),
 
-  await createCommentIfMissing(context, {
-    body: "Hello! Thank you for opening this issue. Your input is valuable and helps improve the project. Can you please provide a detailed description of the problem you're encountering? Any additional information such as steps to reproduce the issue would be greatly appreciated. Thank you!",
-    marker: "fdih-bot:issues-opened",
-  });
+    createCommentIfMissing(context, {
+      body: "Hello! Thank you for opening this issue. Your input is valuable and helps improve the project. Can you please provide a detailed description of the problem you're encountering? Any additional information such as steps to reproduce the issue would be greatly appreciated. Thank you!",
+      marker: "fdih-bot:issues-opened",
+    }),
+  ]);
 };
 
 export const closed = async (context: Context<"issues.closed">) => {

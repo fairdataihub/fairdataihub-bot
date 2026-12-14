@@ -1,5 +1,6 @@
 import type { Context } from "probot";
 
+import { forEachInOrder, logOrThrow, waitForAll } from "../errors.ts";
 import { addReactionsToRelease, welcomeRepository } from "../github.ts";
 import { avatarMessage, sendSlackNotification } from "../slack.ts";
 
@@ -20,13 +21,11 @@ const accountLink = (account: Account) =>
 const repositoryLink = (repository: Repository) =>
   `The <${repository.html_url}|${repository.name}> repository in the ${accountLink(repository.owner)} organization`;
 
-export const starred = async ({
-  id,
-  log,
-  payload,
-}: Context<"star.created">) => {
+export const starred = async (context: Context<"star.created">) => {
+  const { id, payload } = context;
+
   await sendSlackNotification(
-    log,
+    context,
     avatarMessage(
       `New star created! :star: \n ${repositoryLink(payload.repository)} was just starred by ${accountLink(payload.sender)}! :tada: `,
       `thumbs/png?seed=${id}`,
@@ -34,13 +33,11 @@ export const starred = async ({
   );
 };
 
-export const unstarred = async ({
-  id,
-  log,
-  payload,
-}: Context<"star.deleted">) => {
+export const unstarred = async (context: Context<"star.deleted">) => {
+  const { id, payload } = context;
+
   await sendSlackNotification(
-    log,
+    context,
     avatarMessage(
       `Star removed! :star: \n ${repositoryLink(payload.repository)} lost a star from ${accountLink(payload.sender)}! :cry: `,
       `micah/png?seed=${id}&mouth=frown,nervous,sad,surprised`,
@@ -48,9 +45,11 @@ export const unstarred = async ({
   );
 };
 
-export const forked = async ({ id, log, payload }: Context<"fork">) => {
+export const forked = async (context: Context<"fork">) => {
+  const { id, payload } = context;
+
   await sendSlackNotification(
-    log,
+    context,
     avatarMessage(
       `New fork created! :fork_and_knife: \n ${repositoryLink(payload.repository)} was just forked by ${accountLink(payload.forkee.owner)}! :monocle_face: `,
       `shapes/png?seed=${id}`,
@@ -71,18 +70,19 @@ export const releasePublished = async (
     return;
   }
 
-  await addReactionsToRelease(context, {
-    ...context.repo(),
-    releaseId: release.id,
-  });
-
-  await sendSlackNotification(
-    context.log,
-    avatarMessage(
-      `New release published! :rocket: \n ${repositoryLink(repository)} just published a new release! :tada: `,
-      `big-smile/png?seed=${context.id}`,
+  await waitForAll([
+    addReactionsToRelease(context, {
+      ...context.repo(),
+      releaseId: release.id,
+    }),
+    sendSlackNotification(
+      context,
+      avatarMessage(
+        `New release published! :rocket: \n ${repositoryLink(repository)} just published a new release! :tada: `,
+        `big-smile/png?seed=${context.id}`,
+      ),
     ),
-  );
+  ]);
 };
 
 const announceInstallation = (
@@ -90,11 +90,12 @@ const announceInstallation = (
   { title, repo, account }: { title: string; repo: string; account: Account },
 ) =>
   sendSlackNotification(
-    context.log,
+    context,
     avatarMessage(
       `${title} \n The app was installed to the ${repo} repository in the ${accountLink(account)} organization! :tada:`,
       `fun-emoji/png?seed=${context.id}`,
     ),
+    repo,
   );
 
 export const created = async (context: Context<"repository.created">) => {
@@ -104,12 +105,14 @@ export const created = async (context: Context<"repository.created">) => {
     return;
   }
 
-  await welcomeRepository(context, context.repo());
-  await announceInstallation(context, {
-    title: "New repository created! ✨",
-    repo: repository.name,
-    account: repository.owner,
-  });
+  await waitForAll([
+    welcomeRepository(context, context.repo()),
+    announceInstallation(context, {
+      title: "New repository created! ✨",
+      repo: repository.name,
+      account: repository.owner,
+    }),
+  ]);
 };
 
 const welcomeInstalledRepositories = async (
@@ -125,7 +128,7 @@ const welcomeInstalledRepositories = async (
 
   const owner = account.login;
 
-  for (const { name: repo } of repositories) {
+  await forEachInOrder(repositories, async ({ name: repo }) => {
     try {
       // Installation payloads do not say whether a repository is a fork
       const { data: repository } = await context.octokit.rest.repos.get({
@@ -134,18 +137,22 @@ const welcomeInstalledRepositories = async (
       });
 
       if (repository.fork) {
-        continue;
+        return;
       }
 
-      await welcomeRepository(context, { owner, repo });
-      await announceInstallation(context, { title, repo, account });
+      await waitForAll([
+        welcomeRepository(context, { owner, repo }),
+        announceInstallation(context, { title, repo, account }),
+      ]);
     } catch (error) {
-      context.log.error(
-        { err: error, owner, repo },
+      logOrThrow(
+        error,
+        context.log,
+        { owner, repo },
         "Failed to process installed repository",
       );
     }
-  }
+  });
 };
 
 export const appInstalled = (context: Context<"installation.created">) =>

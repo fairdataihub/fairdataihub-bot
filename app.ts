@@ -1,6 +1,6 @@
 import type { Context, Probot } from "probot";
 
-import { claimDelivery, releaseDelivery } from "./src/dedupe.ts";
+import { runOnce } from "./src/dedupe.ts";
 import { isAllowedOwner } from "./src/filters.ts";
 import * as issues from "./src/handlers/issues.ts";
 import * as pullRequests from "./src/handlers/pull-requests.ts";
@@ -28,22 +28,14 @@ const handle = <E extends EventName>(
       return;
     }
 
-    if (!(await claimDelivery(context.id, context.log))) {
-      return;
-    }
-
-    context.log.info(
-      { event, owner, repo: repository?.name },
-      "Handling webhook",
-    );
-
-    try {
+    // If the handler fails, the delivery can be redelivered from the GitHub App settings
+    await runOnce(`delivery:${context.id}`, context.log, async () => {
+      context.log.info(
+        { event, owner, repo: repository?.name },
+        "Handling webhook",
+      );
       await handler(context);
-    } catch (error) {
-      // Let a manual redelivery from GitHub (which reuses the delivery ID) try again
-      await releaseDelivery(context.id, context.log);
-      throw error;
-    }
+    });
   });
 };
 

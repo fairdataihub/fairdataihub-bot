@@ -1,8 +1,8 @@
 import { createServer, type Server, type Socket } from "node:net";
 
-/** The few Redis commands that de-duplication uses, with outages on demand */
+/** Does what the scripts in src/dedupe.ts do in a real Redis, with outages on demand */
 export class FakeRedis {
-  readonly keys = new Set<string>();
+  readonly keys = new Map<string, { owner: string; expiresAt: number }>();
   #port = 0;
   #server: Server | undefined;
   readonly #sockets = new Set<Socket>();
@@ -55,16 +55,32 @@ export class FakeRedis {
     }
   }
 
-  #run([name = "", key = "", ...args]: string[]) {
+  get(key: string) {
+    const entry = this.keys.get(key);
+    return entry && entry.expiresAt > Date.now() ? entry : undefined;
+  }
+
+  /** Set a key as if another instance had claimed it */
+  claim(key: string, ttl = 60_000) {
+    this.keys.set(key, { owner: "other", expiresAt: Date.now() + ttl });
+  }
+
+  #run([name = "", script = "", , key = "", owner = "", ttl]: string[]) {
     switch (name.toUpperCase()) {
-      case "SET":
-        if (args.includes("NX") && this.keys.has(key)) {
-          return "$-1\r\n";
+      case "EVAL": {
+        const current = this.get(key)?.owner;
+
+        if (script.includes('"DEL"')) {
+          return current === owner && this.keys.delete(key)
+            ? ":1\r\n"
+            : ":0\r\n";
         }
-        this.keys.add(key);
-        return "+OK\r\n";
-      case "DEL":
-        return `:${this.keys.delete(key) ? 1 : 0}\r\n`;
+        if (current !== undefined && current !== owner) {
+          return ":0\r\n";
+        }
+        this.keys.set(key, { owner, expiresAt: Date.now() + Number(ttl) });
+        return ":1\r\n";
+      }
       case "HELLO":
         return "*0\r\n";
       default:
@@ -80,7 +96,7 @@ const readCommand = (buffer: string) => {
     return null;
   }
 
-  let {length} = header[0];
+  let { length } = header[0];
   const args: string[] = [];
 
   for (let i = 0; i < Number(header[1]); i++) {

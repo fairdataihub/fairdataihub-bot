@@ -348,10 +348,13 @@ describe("fairdataihub-bot", () => {
     test("welcomes a created repository", async () => {
       const messages = expectSlack();
       expectStar();
-      github.get(`${REPO}/releases`).reply(200, [
-        { id: 7, draft: false },
-        { id: 8, draft: true },
-      ]);
+      github
+        .get(`${REPO}/releases`)
+        .query(true)
+        .reply(200, [
+          { id: 7, draft: false },
+          { id: 8, draft: true },
+        ]);
       expectReactions(7);
 
       // The installation in this event has no account
@@ -368,6 +371,28 @@ describe("fairdataihub-bot", () => {
       );
     });
 
+    test("reacts to releases on every page", async () => {
+      github
+        .get(`${REPO}/releases`)
+        .query({ per_page: 100 })
+        .reply(200, [{ id: 7, draft: false }], {
+          link: `<https://api.github.com${REPO}/releases?per_page=100&page=2>; rel="next"`,
+        })
+        .get(`${REPO}/releases`)
+        .query({ per_page: 100, page: 2 })
+        .reply(200, [{ id: 9, draft: false }]);
+      expectReactions(7);
+      expectReactions(9);
+
+      await deliver({
+        id: "1",
+        name: "repository",
+        payload: { action: "created", repository, installation },
+      });
+
+      assertAllRequested();
+    });
+
     for (const [name, action, key] of [
       ["installation", "created", "repositories"],
       ["installation_repositories", "added", "repositories_added"],
@@ -377,7 +402,7 @@ describe("fairdataihub-bot", () => {
         expectStar();
         github.get(REPO).reply(200, { fork: false });
         github.get("/repos/fairdataihub/a-fork").reply(200, { fork: true });
-        github.get(`${REPO}/releases`).reply(200, []);
+        github.get(`${REPO}/releases`).query(true).reply(200, []);
 
         await deliver({
           id: "1",
@@ -395,6 +420,99 @@ describe("fairdataihub-bot", () => {
     }
   });
 
+  describe("failures", () => {
+    const openIssue = () =>
+      deliver({ id: "retry", name: "issues", payload: issueOpened });
+
+    test("sends the Slack alert once when only the comment has to be retried", async () => {
+      const messages = expectSlack();
+      github.get(`${REPO}/issues/1/comments`).query(true).reply(500);
+      await assert.rejects(openIssue());
+
+      const comments = expectComment(1);
+      await openIssue();
+
+      assert.equal(messages.length, 1);
+      assert.equal(comments.length, 1);
+    });
+
+    test("comments even if Slack fails, and retries only Slack", async () => {
+      process.env.SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/test";
+      nock("https://hooks.slack.com").post("/services/test").reply(503);
+      const comments = expectComment(1);
+      await assert.rejects(openIssue());
+      assert.equal(comments.length, 1);
+
+      const messages = expectSlack();
+      github
+        .get(`${REPO}/issues/1/comments`)
+        .query(true)
+        .optionally()
+        .reply(200, [{ body: "<!-- fdih-bot:issues-opened -->" }]);
+      await openIssue();
+
+      assert.equal(messages.length, 1);
+      assert.equal(comments.length, 1);
+    });
+
+    test("does not fail when Slack rejects the message for good", async () => {
+      process.env.SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/test";
+      nock("https://hooks.slack.com").post("/services/test").reply(404);
+      expectComment(1);
+
+      await openIssue();
+
+      assertAllRequested();
+    });
+
+    test("retries an installation without repeating its Slack messages", async () => {
+      const install = () =>
+        deliver({
+          id: "retry",
+          name: "installation",
+          payload: {
+            action: "created",
+            installation: { ...installation, account },
+            repositories: [{ name: "broken" }, { name: "testing-things" }],
+          },
+        });
+      const messages = expectSlack(2);
+
+      // The first repository fails, which must not stop the second one
+      github.get("/repos/fairdataihub/broken").reply(502);
+      github.get(REPO).times(2).reply(200, { fork: false });
+      github.get(`${REPO}/releases`).query(true).times(2).reply(200, []);
+      await assert.rejects(install());
+      assert.equal(messages.length, 1);
+
+      github.get("/repos/fairdataihub/broken").reply(200, { fork: false });
+      github
+        .get("/repos/fairdataihub/broken/releases")
+        .query(true)
+        .reply(200, []);
+      await install();
+
+      assertAllRequested();
+      assert.equal(messages.length, 2);
+    });
+
+    test("does not fail an installation for a missing permission", async () => {
+      github.get("/repos/fairdataihub/private").reply(404);
+
+      await deliver({
+        id: "1",
+        name: "installation",
+        payload: {
+          action: "created",
+          installation: { ...installation, account },
+          repositories: [{ name: "private" }],
+        },
+      });
+
+      assertAllRequested();
+    });
+  });
+
   describe("deliveries", () => {
     const receive = () =>
       deliver({ id: "same", name: "issues", payload: issueOpened });
@@ -405,6 +523,19 @@ describe("fairdataihub-bot", () => {
 
       await receive();
       await receive();
+
+      assert.equal(first.length + second.length, 1);
+    });
+
+    test("comments once for simultaneous events on the same issue", async () => {
+      const first = expectComment(1);
+      const second = expectComment(1);
+
+      await Promise.all(
+        ["1", "2"].map((id) =>
+          deliver({ id, name: "issues", payload: issueOpened }),
+        ),
+      );
 
       assert.equal(first.length + second.length, 1);
     });
