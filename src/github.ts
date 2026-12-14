@@ -13,11 +13,14 @@ export interface Comment {
   body: string;
   /** Identifies the comment, so that it is only posted once */
   marker: string;
+  /** Second marker, for a comment that also does the job of another one */
+  alsoMarker?: string;
 }
 
 /** The most that GitHub lists at once. More would not make a summary better. */
 const MAX_CHANGED_FILES = 100;
 const LIST_FILES_TIMEOUT_MS = 2000;
+const ADD_LABEL_TIMEOUT_MS = 2000;
 
 export const RELEASE_REACTIONS = ["+1", "heart", "hooray", "rocket"] as const;
 
@@ -27,10 +30,19 @@ export const createPatOctokit = () =>
 
 const markerText = (marker: string) => `<!-- ${marker} -->`;
 
-const renderComment = ({ body, marker }: Comment) =>
-  `${body}\n\n${markerText(marker)}`;
+const renderComment = ({ body, marker, alsoMarker }: Comment) =>
+  [
+    `${body}\n`,
+    markerText(marker),
+    ...(alsoMarker ? [markerText(alsoMarker)] : []),
+  ].join("\n");
 
-const listComments = (context: Context) =>
+/** Get the markers at the end of a comment. Those elsewhere may be quoted. */
+const getTrailingMarkers = (body = "") =>
+  /(?:<!-- fdih-bot:\S+ -->\s*)+$/.exec(body)?.[0] ?? "";
+
+/** List the comments on the issue or pull request of the event */
+export const listComments = (context: Context) =>
   context.octokit.paginate(context.octokit.rest.issues.listComments, {
     ...context.issue(),
     per_page: 100,
@@ -66,30 +78,35 @@ export const createCommentIfMissing = async (
   );
 };
 
+type IssueComment = Awaited<ReturnType<typeof listComments>>[number];
+
 /**
  * Change a comment that the bot made earlier, if it exists and says something else.
- * @param build gets the new text, and is only called if the comment exists. Its `beforeUpdate`
- * runs first, so that it is repeated if the update has to be retried.
+ * @param build gets the new text from all comments, and is only called if the comment exists.
+ * Its `beforeUpdate` runs first, so that it is repeated if the update has to be retried.
  */
 export const updateCommentIfChanged = async (
   context: Context,
   marker: string,
-  build: () => Promise<{ body: string; beforeUpdate: () => Promise<void> }>,
+  build: (
+    comments: IssueComment[],
+  ) => Promise<{ body: string; beforeUpdate: () => Promise<void> }>,
 ) => {
   const comments = await listComments(context);
 
   // The bot could also edit comments of users, who may have quoted the marker
   const existing = comments.find(
     ({ user, body }) =>
-      user?.type === "Bot" && body?.endsWith(markerText(marker)),
+      user?.type === "Bot" &&
+      getTrailingMarkers(body).includes(markerText(marker)),
   );
 
   if (!existing) {
     return;
   }
 
-  const { body: text, beforeUpdate } = await build();
-  const body = renderComment({ body: text, marker });
+  const { body: text, beforeUpdate } = await build(comments);
+  const body = `${text}\n\n${getTrailingMarkers(existing.body)}`;
 
   if (existing.body === body) {
     return;
@@ -131,6 +148,35 @@ export const listChangedFiles = async (
   } catch (error) {
     context.log.warn({ err: error }, "Failed to list changed files");
     return "";
+  }
+};
+
+/**
+ * Add a label to the issue of the event, if the repository has it. GitHub would create it otherwise.
+ * This is only nice to have, so it never throws.
+ * @returns whether the label was added
+ */
+export const addExistingLabel = async (context: Context, name: string) => {
+  const request = {
+    retries: 0,
+    signal: AbortSignal.timeout(ADD_LABEL_TIMEOUT_MS),
+  };
+
+  try {
+    await context.octokit.rest.issues.getLabel({
+      ...context.repo(),
+      name,
+      request,
+    });
+    await context.octokit.rest.issues.addLabels({
+      ...context.issue(),
+      labels: [name],
+      request,
+    });
+    return true;
+  } catch (error) {
+    context.log.warn({ err: error, name }, "Failed to add label");
+    return false;
   }
 };
 

@@ -8,10 +8,17 @@ import {
   ENHANCEMENT_DETAILS,
 } from "../details.ts";
 import { forEachInOrder, waitForAll } from "../errors.ts";
-import { isByTeam, isIgnoredIssueBot, isStatusRepo } from "../filters.ts";
 import {
+  isBot,
+  isByTeam,
+  isIgnoredIssueBot,
+  isStatusRepo,
+} from "../filters.ts";
+import {
+  addExistingLabel,
   type Comment,
   createCommentIfMissing,
+  listComments,
   removeLabel,
   updateCommentIfChanged,
 } from "../github.ts";
@@ -22,6 +29,7 @@ import {
   SUMMARY_FIELDS,
   SUMMARY_INSTRUCTIONS,
   toSlackLines,
+  withoutQuotes,
 } from "../summaries.ts";
 
 const NEEDS_MORE_INFO = "needs-more-info";
@@ -37,7 +45,11 @@ const isIgnored = ({
   repository,
   issue,
 }: Context<
-  "issues.opened" | "issues.closed" | "issues.labeled" | "issues.edited"
+  | "issues.opened"
+  | "issues.closed"
+  | "issues.labeled"
+  | "issues.edited"
+  | "issue_comment.created"
 >["payload"]) => isStatusRepo(repository.name) || isIgnoredIssueBot(issue.user);
 
 /** Comment on an issue, unless its author is on the team and knows how this works */
@@ -87,10 +99,30 @@ const requestDetails = (assessment: Awaited<ReturnType<typeof assess>>) => {
   return missing.length === 0
     ? []
     : [
-        "If you can, please add these details to the issue description:",
+        "If you can, please add these details to the issue description or a reply:",
         "",
         ...missing.map(({ description }) => `- ${description}`),
       ];
+};
+
+const detailsMarker = (label: string) => `fdih-bot:issues-labeled:${label}`;
+
+/** Add the label that fits a new issue, and describe that for Slack */
+const labelIssue = async (
+  context: Context<"issues.opened">,
+  assessment: Awaited<ReturnType<typeof assess>>,
+) => {
+  const isLabeled = context.payload.issue.labels?.some(({ name }) =>
+    DETAILS_BY_LABEL.has(name),
+  );
+
+  if (!assessment || assessment.kind === "other" || isLabeled) {
+    return "";
+  }
+
+  return (await addExistingLabel(context, assessment.kind))
+    ? `Labeled as \`${assessment.kind}\``
+    : `Suggested label: \`${assessment.kind}\``;
 };
 
 export const opened = async (context: Context<"issues.opened">) => {
@@ -104,34 +136,35 @@ export const opened = async (context: Context<"issues.opened">) => {
   const { summary, lastLine } = toSlackLines(assessment, "issue", context.id);
   const request = requestDetails(assessment);
 
-  const isLabeled = issue.labels?.some(({ name }) =>
-    DETAILS_BY_LABEL.has(name),
-  );
-  const suggestion =
-    assessment && assessment.kind !== "other" && !isLabeled
-      ? `Suggested label: \`${assessment.kind}\``
-      : "";
+  const announce = async () => {
+    const labeling = await labelIssue(context, assessment);
 
-  await waitForAll([
-    sendSlackNotification(
+    await sendSlackNotification(
       context,
       joinLines(
         `:memo: *New issue* in ${link(repository.html_url, repository.full_name)}`,
         link(issue.html_url, `#${issue.number}: ${issue.title}`),
         summary,
         `Opened by ${link(sender.html_url, sender.login)}`,
-        suggestion,
+        labeling,
         lastLine,
       ),
       { avatarOf: sender },
-    ),
+    );
+  };
 
+  await waitForAll([
+    announce(),
     commentForOutsiders(context, {
       body: [
         "Thanks for opening this issue! A maintainer will take a look.",
         ...(request.length > 0 ? ["", ...request] : []),
       ].join("\n"),
       marker: "fdih-bot:issues-opened",
+      // Keeps the request up to date, and stops another one when the label is added
+      ...(assessment && request.length > 0
+        ? { alsoMarker: detailsMarker(assessment.kind) }
+        : {}),
     }),
   ]);
 };
@@ -147,27 +180,45 @@ export const closed = async (context: Context<"issues.closed">) => {
   });
 };
 
-const detailsMarker = (label: string) => `fdih-bot:issues-labeled:${label}`;
+type IssueComments = Awaited<ReturnType<typeof listComments>>;
+
+/** Join what the author of the issue wrote in comments */
+const getReplies = (
+  { user }: { user: { login: string } | null },
+  comments: IssueComments,
+) =>
+  comments
+    .filter((comment) => user && comment.user?.login === user.login)
+    .map(({ body }) => withoutQuotes(body ?? ""))
+    .filter((body) => body !== "")
+    .join("\n\n");
 
 /** Build the comment about the details that an issue with the label is missing */
 const checkDetails = async (
-  context: Context<"issues.labeled" | "issues.edited">,
+  context: Context<
+    "issues.labeled" | "issues.edited" | "issue_comment.created"
+  >,
   label: string,
   details: Detail[],
+  comments: IssueComments,
 ) => {
   const { issue, repository } = context.payload;
-  const answer = issue.body?.trim()
+  const replies = getReplies(issue, comments);
+  const text = `${issue.body ?? ""}\n\n${replies}`;
+  const answer = text.trim()
     ? await ask(context, repository, {
         instructions: DETAIL_INSTRUCTIONS,
-        input: { title: issue.title, body: issue.body },
+        input: {
+          title: issue.title,
+          body: issue.body,
+          replies: replies || undefined,
+        },
         fields: DETAIL_FIELDS,
       })
     : null;
 
   const missing = details
-    .filter(({ key, pattern }) =>
-      answer ? !answer[key] : !pattern.test(issue.body ?? ""),
-    )
+    .filter(({ key, pattern }) => (answer ? !answer[key] : !pattern.test(text)))
     .map(({ description }) => `- ${description}`);
   const complete = missing.length === 0;
 
@@ -176,7 +227,7 @@ const checkDetails = async (
     body: complete
       ? "Thanks for adding the missing details! A maintainer will take a look."
       : [
-          `This issue was labeled \`${label}\`, but it looks like some details are missing. To help us move it forward, please add these to the issue description:`,
+          `This issue was labeled \`${label}\`, but it looks like some details are missing. To help us move it forward, please add these to the issue description or a reply:`,
           "",
           ...missing,
         ].join("\n"),
@@ -184,14 +235,20 @@ const checkDetails = async (
 };
 
 export const labeled = async (context: Context<"issues.labeled">) => {
-  const { label } = context.payload;
+  const { issue, label, sender } = context.payload;
   const details = label && DETAILS_BY_LABEL.get(label.name);
 
-  if (!details || isIgnored(context.payload)) {
+  // This bot labels new issues itself, and has already asked for what they are missing
+  if (!details || isIgnored(context.payload) || isBot(sender)) {
     return;
   }
 
-  const { complete, body } = await checkDetails(context, label.name, details);
+  const { complete, body } = await checkDetails(
+    context,
+    label.name,
+    details,
+    issue.comments > 0 ? await listComments(context) : [],
+  );
 
   if (!complete) {
     await createCommentIfMissing(context, {
@@ -202,10 +259,12 @@ export const labeled = async (context: Context<"issues.labeled">) => {
 };
 
 /** Check again for the details that the bot asked for */
-export const edited = async (context: Context<"issues.edited">) => {
-  const { changes, issue } = context.payload;
+export const recheckDetails = async (
+  context: Context<"issues.edited" | "issue_comment.created">,
+) => {
+  const { issue } = context.payload;
 
-  if (!changes.body || isIgnored(context.payload)) {
+  if (isIgnored(context.payload)) {
     return;
   }
 
@@ -217,17 +276,32 @@ export const edited = async (context: Context<"issues.edited">) => {
     }
 
     // The label stays if the bot did not ask for anything: a maintainer wants something else
-    await updateCommentIfChanged(context, detailsMarker(name), async () => {
-      const { complete, body } = await checkDetails(context, name, details);
+    await updateCommentIfChanged(
+      context,
+      detailsMarker(name),
+      async (comments) => {
+        const { complete, body } = await checkDetails(
+          context,
+          name,
+          details,
+          comments,
+        );
 
-      return {
-        body,
-        beforeUpdate: async () => {
-          if (complete && name === NEEDS_MORE_INFO) {
-            await removeLabel(context, name);
-          }
-        },
-      };
-    });
+        return {
+          body,
+          beforeUpdate: async () => {
+            if (complete && name === NEEDS_MORE_INFO) {
+              await removeLabel(context, name);
+            }
+          },
+        };
+      },
+    );
   });
+};
+
+export const edited = async (context: Context<"issues.edited">) => {
+  if (context.payload.changes.body) {
+    await recheckDetails(context);
+  }
 };

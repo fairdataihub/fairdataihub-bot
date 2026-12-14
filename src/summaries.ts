@@ -24,7 +24,7 @@ export const SUMMARY_INSTRUCTIONS =
   "You help a software team to decide in their Slack channel whether something on GitHub needs their attention. Only state what the input says.";
 
 /** Make an answer safe to show as one line, as it can repeat untrusted text */
-const toLine = (text: string) =>
+export const toLine = (text: string) =>
   escapeMrkdwn(text.replace(/\s+/g, " ").trim().slice(0, MAX_LINE_LENGTH));
 
 /**
@@ -62,6 +62,14 @@ export const summarize = async (
 
   return toSlackLines(answer, event, context.id);
 };
+
+/** Leave out quoted lines of a comment, which someone else wrote */
+export const withoutQuotes = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => !/^\s*>/.test(line))
+    .join("\n")
+    .trim();
 
 /** Join the lines of a message, leaving out empty ones */
 export const joinLines = (...lines: string[]) =>

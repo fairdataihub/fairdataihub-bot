@@ -2,6 +2,7 @@ import type { Context, Probot } from "probot";
 
 import { runOnce } from "./src/dedupe.ts";
 import { isAllowedOwner } from "./src/filters.ts";
+import * as comments from "./src/handlers/comments.ts";
 import * as issues from "./src/handlers/issues.ts";
 import * as pullRequests from "./src/handlers/pull-requests.ts";
 import * as repositories from "./src/handlers/repositories.ts";
@@ -63,6 +64,7 @@ export default (app: Probot) => {
   handle(app, "issues.closed", issues.closed);
   handle(app, "issues.labeled", issues.labeled);
   handle(app, "issues.edited", issues.edited);
+  handle(app, "issue_comment.created", comments.created);
   handle(app, "pull_request.opened", pullRequests.opened);
   handle(app, "pull_request.closed", pullRequests.closed);
   handle(app, "pull_request.ready_for_review", pullRequests.readyForReview);
@@ -77,6 +79,13 @@ export default (app: Probot) => {
   handle(app, "repository.deleted", repositories.deleted);
   handle(app, "dependabot_alert.created", security.dependabotAlert);
   handle(app, "dependabot_alert.reintroduced", security.dependabotAlert);
+  handle(app, "secret_scanning_alert.created", security.secretScanningAlert);
+  handle(app, "secret_scanning_alert.reopened", security.secretScanningAlert);
+  handle(
+    app,
+    "secret_scanning_alert.publicly_leaked",
+    security.secretScanningAlert,
+  );
   handle(app, "installation.created", repositories.appInstalled);
   handle(
     app,

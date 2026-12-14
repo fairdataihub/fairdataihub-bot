@@ -35,8 +35,10 @@ export const isByTeam = (item: { author_association?: string }) =>
 export const isFirstContribution = (item: { author_association?: string }) =>
   FIRST_TIME_ASSOCIATIONS.has(item.author_association ?? "");
 
+export const isBot = (user: User | null) => user?.type === "Bot";
+
 export const isIgnoredIssueBot = (user: User | null) =>
-  user?.type === "Bot" && IGNORED_ISSUE_BOTS.has(user.login);
+  user !== null && isBot(user) && IGNORED_ISSUE_BOTS.has(user.login);
 
 export const isIgnoredPrBot = (user: User | null) =>
-  user?.type === "Bot" && IGNORED_PR_BOTS.has(user.login);
+  user !== null && isBot(user) && IGNORED_PR_BOTS.has(user.login);

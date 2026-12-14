@@ -23,7 +23,7 @@ default_events:
   # - deployment_status
   # - fork
   # - gollum
-  # - issue_comment
+  - issue_comment
   - issues
 # - label
 # - milestone
@@ -43,6 +43,7 @@ default_events:
   - release
   - repository
 # - repository_import
+  - secret_scanning_alert
 # - status
 # - team
 # - team_add
@@ -98,6 +99,9 @@ default_permissions:
   # Retrieve Dependabot alerts.
   # https://developer.github.com/v4/object/repositoryvulnerabilityalert/
   vulnerability_alerts: read
+
+  # Retrieve secret scanning alerts.
+  secret_scanning_alerts: read
 
   # Commit statuses.
   # https://developer.github.com/v3/apps/permissions/#permission-on-statuses

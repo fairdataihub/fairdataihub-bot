@@ -44,7 +44,7 @@ export const DETAIL_FIELDS = {
 } as const;
 
 export const DETAIL_INSTRUCTIONS =
-  "For each detail, answer whether the issue really gives it, in any wording or language. Headings without content, unfilled template text and placeholders like 'n/a' or '?' do not count.";
+  "For each detail, answer whether the issue really gives it, in any wording or language. Headings without content, unfilled template text and placeholders like 'n/a' or '?' do not count. If there are \"replies\", they are later comments by the author of the issue, and details in them count too.";
 
 export const BUG_DETAILS: Detail[] = [
   {

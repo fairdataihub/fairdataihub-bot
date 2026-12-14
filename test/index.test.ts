@@ -91,10 +91,13 @@ describe("fairdataihub-bot", () => {
       .query(true)
       .reply(200, existing);
     github
-      .post(`${REPO}/issues/${number}/comments`, ({ body }) =>
-        Boolean(bodies.push(body)),
-      )
-      .reply(201, {});
+      .post(`${REPO}/issues/${number}/comments`)
+      // Not in a body filter, as nock also runs those for other requests
+      .reply(201, async (request: Request) => {
+        const { body } = (await request.json()) as { body: string };
+        bodies.push(body);
+        return {};
+      });
     return bodies;
   };
 
@@ -118,6 +121,16 @@ describe("fairdataihub-bot", () => {
   const expectStar = () => {
     process.env.GITHUB_PAT = "pat";
     github.put("/user/starred/fairdataihub/testing-things").reply(204);
+  };
+
+  /** Expect a new issue to be labeled, unless the repository does not have the label */
+  const expectLabel = (name: string, status = 200) => {
+    github.get(`${REPO}/labels/${name}`).reply(status, { name });
+    if (status === 200) {
+      github
+        .post(`${REPO}/issues/1/labels`, { labels: [name] })
+        .reply(200, [{ name }]);
+    }
   };
 
   const assertAllRequested = () => assert.deepEqual(nock.pendingMocks(), []);
@@ -391,6 +404,139 @@ describe("fairdataihub-bot", () => {
     test("ignores edits of the title and issues with other labels", async () => {
       await edit("bug", COMPLETE, { title: {} });
       await edit("question", COMPLETE);
+    });
+  });
+
+  describe("comments", () => {
+    const COMPLETE =
+      "Steps to reproduce: X. Expected: Y. Actual: Z. Environment: macOS.";
+
+    const comment = (
+      comment: object = {},
+      issue: object = {},
+      repo: object = {},
+    ) =>
+      deliver({
+        id: "1",
+        name: "issue_comment",
+        payload: {
+          action: "created",
+          issue: { number: 4, user: account, title: "Fix <b>", ...issue },
+          comment: {
+            user,
+            body: "> quoted\n\nAny <!channel>\nnews?",
+            html_url: "https://example.com/comment",
+            author_association: "NONE",
+            ...comment,
+          },
+          repository: { ...repository, ...repo },
+          installation,
+          sender: user,
+        },
+      });
+
+    for (const [kind, issue] of [
+      ["an issue", {}],
+      ["a pull request", { pull_request: {} }],
+    ] as const) {
+      test(`announces a comment on ${kind}`, async () => {
+        const messages = expectSlack();
+
+        await comment({}, issue);
+
+        assertAllRequested();
+        assert.equal(
+          messages[0]!.text,
+          [
+            ":speech_balloon: *New comment* in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>",
+            "<https://example.com/comment|#4: Fix &lt;b&gt;>",
+            "Any &lt;!channel&gt; news?",
+            "Posted by <https://github.com/contributor|contributor>",
+          ].join("\n"),
+        );
+      });
+    }
+
+    for (const [source, overrides, repo] of [
+      ["the team", { author_association: "MEMBER" }, {}],
+      ["bots", { user: renovate }, {}],
+      ["status repositories", {}, { name: "upptime" }],
+    ] as const) {
+      test(`does not announce comments from ${source}`, async () => {
+        const messages = expectSlack();
+
+        await comment(overrides, {}, repo);
+
+        assert.equal(messages.length, 0);
+      });
+    }
+
+    const expectRequest = (reply: string) =>
+      github
+        .get(`${REPO}/issues/4/comments`)
+        .query(true)
+        .reply(200, [
+          {
+            id: 9,
+            user: { type: "Bot" },
+            body: "asking\n\n<!-- fdih-bot:issues-labeled:needs-more-info -->",
+          },
+          { id: 10, user, body: reply },
+        ]);
+    const waiting = { user, labels: [{ name: "needs-more-info" }] };
+
+    test("removes the label when the author replies with the details", async () => {
+      expectRequest(COMPLETE);
+      github.delete(`${REPO}/issues/4/labels/needs-more-info`).reply(200, []);
+      github
+        .patch(`${REPO}/issues/comments/9`, ({ body }) =>
+          /^Thanks for adding/.test(body),
+        )
+        .reply(200, {});
+
+      await comment({ body: COMPLETE }, waiting);
+
+      assertAllRequested();
+    });
+
+    test("does not count details that the author only quotes", async () => {
+      expectRequest(`> ${COMPLETE}\n\nWhat do you mean?`);
+      github
+        .patch(`${REPO}/issues/comments/9`, ({ body }) =>
+          /- steps to reproduce/.test(body),
+        )
+        .reply(200, {});
+
+      await comment({}, waiting);
+
+      assertAllRequested();
+    });
+
+    test("does not check for details when someone else replies", async () => {
+      // Listing the comments would fail, as it is not mocked
+      await comment({ user: { login: "other", type: "User" } }, waiting);
+    });
+
+    test("counts earlier replies when an issue is labeled", async () => {
+      github
+        .get(`${REPO}/issues/4/comments`)
+        .query(true)
+        .reply(200, [{ id: 10, user, body: COMPLETE }]);
+
+      await deliver({
+        id: "1",
+        name: "issues",
+        payload: {
+          action: "labeled",
+          label: { name: "bug" },
+          issue: { number: 4, user, body: "It fails", comments: 1 },
+          repository,
+          installation,
+          sender: account,
+        },
+      });
+
+      assertAllRequested();
     });
   });
 
@@ -792,6 +938,46 @@ describe("fairdataihub-bot", () => {
       });
     }
 
+    for (const [action, validity, title, lastLine] of [
+      [
+        "created",
+        "active",
+        "Secret detected",
+        "\nIt still works, so revoke it first.",
+      ],
+      ["reopened", "unknown", "Secret detected", ""],
+      ["publicly_leaked", "inactive", "Secret leaked publicly", ""],
+    ] as const) {
+      test(`announces a secret that was ${action}, without the secret`, async () => {
+        const messages = expectSlack();
+
+        await deliver({
+          id: "1",
+          name: "secret_scanning_alert",
+          payload: {
+            action,
+            alert: {
+              html_url: "https://example.com/alert",
+              secret: "hunter2",
+              secret_type: "some_token",
+              secret_type_display_name: "Some Token",
+              validity,
+            },
+            repository,
+            installation,
+            sender: account,
+          },
+        });
+
+        assertAllRequested();
+        assert.equal(
+          messages[0]!.text,
+          `:rotating_light: *${title}* in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>\n<https://example.com/alert|Some Token>${lastLine}`,
+        );
+        assert.doesNotMatch(JSON.stringify(messages), /hunter2/);
+      });
+    }
+
     test("ignores alerts of lower severity", async () => {
       const messages = expectSlack();
 
@@ -868,6 +1054,7 @@ describe("fairdataihub-bot", () => {
       const requests = expectModel(ANSWER);
       const messages = expectSlack();
       const comments = expectComment(1);
+      expectLabel("bug");
 
       await sendIssue("opened");
 
@@ -880,11 +1067,99 @@ describe("fairdataihub-bot", () => {
         "<https://example.com|#1: Export fails>",
         ANSWER.summary,
         "Opened by <https://github.com/fairdataihub|fairdataihub>",
-        "Suggested label: `bug`",
+        "Labeled as `bug`",
         ANSWER.quip,
       ]);
       assert.match(comments[0]!, /- environment details/);
       assert.doesNotMatch(comments[0]!, /steps to reproduce|use case/);
+      assert.ok(
+        comments[0]!.endsWith(
+          "<!-- fdih-bot:issues-opened -->\n<!-- fdih-bot:issues-labeled:bug -->",
+        ),
+      );
+    });
+
+    test("only suggests a label that the repository does not have", async () => {
+      expectModel(ANSWER);
+      const messages = expectSlack();
+      expectComment(1);
+      expectLabel("bug", 404);
+
+      await sendIssue("opened");
+
+      assertAllRequested();
+      assert.match(messages[0]!.text, /\nSuggested label: `bug`\n/);
+    });
+
+    test("announces and comments even if labeling fails", async () => {
+      expectModel(ANSWER);
+      const messages = expectSlack();
+      const comments = expectComment(1);
+      github.get(`${REPO}/labels/bug`).reply(200, {});
+      github.post(`${REPO}/issues/1/labels`).reply(500);
+
+      await sendIssue("opened");
+
+      assertAllRequested();
+      assert.match(messages[0]!.text, /\nSuggested label: `bug`\n/);
+      assert.equal(comments.length, 1);
+    });
+
+    test("does not ask for details when a bot adds the label", async () => {
+      // Any request would fail, as none is mocked
+      await sendIssue(
+        "labeled",
+        { body: "" },
+        { label: { name: "bug" }, sender: { login: "x[bot]", type: "Bot" } },
+      );
+    });
+
+    test("finishes the request of the first comment after a reply", async () => {
+      const requests = expectModel({ ...ANSWER, environment: true });
+      const markers =
+        "<!-- fdih-bot:issues-opened -->\n<!-- fdih-bot:issues-labeled:bug -->";
+      github
+        .get(`${REPO}/issues/1/comments`)
+        .query(true)
+        .reply(200, [
+          { id: 9, user: { type: "Bot" }, body: `asking\n\n${markers}` },
+          { id: 10, user, body: "> environment?\n\nmacOS 26" },
+          { id: 11, user: { login: "other", type: "User" }, body: "Me too" },
+        ]);
+      const updates: string[] = [];
+      github
+        .patch(`${REPO}/issues/comments/9`, ({ body }) =>
+          Boolean(updates.push(body)),
+        )
+        .reply(200, {});
+
+      await deliver({
+        id: "1",
+        name: "issue_comment",
+        payload: {
+          action: "created",
+          issue: {
+            number: 1,
+            user,
+            title: "Export fails",
+            body: "It crashes",
+            labels: [{ name: "bug" }],
+          },
+          comment: { user, body: "macOS 26", html_url: "https://example.com" },
+          repository: publicRepository,
+          installation,
+          sender: user,
+        },
+      });
+
+      assertAllRequested();
+      assert.deepEqual(JSON.parse(requests[0]!.messages[1]!.content), {
+        title: "Export fails",
+        body: "It crashes",
+        replies: "macOS 26",
+      });
+      assert.match(updates[0]!, /^Thanks for adding the missing details/);
+      assert.ok(updates[0]!.endsWith(markers));
     });
 
     test("does not ask for anything when a new issue is a question", async () => {
@@ -908,11 +1183,12 @@ describe("fairdataihub-bot", () => {
 
       await sendIssue("opened", { labels: [{ name: "enhancement" }] });
 
-      assert.doesNotMatch(messages[0]!.text, /Suggested label/);
+      assert.doesNotMatch(messages[0]!.text, /Suggested label|Labeled as/);
     });
 
     test("escapes answers and leaves out empty ones", async () => {
       expectModel({ ...ANSWER, summary: "<!channel>\nhi", quip: "" });
+      expectLabel("bug");
       const messages = expectSlack();
       expectComment(1);
 
@@ -920,7 +1196,7 @@ describe("fairdataihub-bot", () => {
 
       const lines = messages[0]!.text.split("\n");
       assert.equal(lines[2], "&lt;!channel&gt; hi");
-      assert.equal(lines.at(-1), "Suggested label: `bug`");
+      assert.equal(lines.at(-1), "Labeled as `bug`");
     });
 
     for (const [problem, answer, options] of [

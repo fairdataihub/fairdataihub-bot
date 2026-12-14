@@ -62,9 +62,9 @@ With an `OPENROUTER_API_KEY`, the bot asks a model to:
 
 - Judge which details an issue is missing, instead of looking for keywords
 - Add a summary and a fitting last line to the Slack messages about issues, pull requests and releases
-- Suggest the `bug` or `enhancement` label for new issues in Slack
+- Label new issues as `bug` or `enhancement`. If the repository does not have the label, it is only suggested in Slack
 
-The title and description are sent to OpenRouter, along with the names of up to 100 changed files for pull requests, but never the code. OpenRouter only passes them to providers that do not collect data. Pull requests from forks are never sent, and private repositories are left out unless `OPENROUTER_PRIVATE_REPOS` is set. The model never writes comments on GitHub: it only decides which of the prepared texts the bot uses. If it fails or takes longer than 4 seconds, the bot works as it does without a key.
+The title and description are sent to OpenRouter, along with the author's own comments when checking an issue for missing details, and the names of up to 100 changed files for pull requests, but never the code. OpenRouter only passes them to providers that do not collect data. Pull requests from forks are never sent, and private repositories are left out unless `OPENROUTER_PRIVATE_REPOS` is set. The model never writes comments on GitHub: it only decides which of the prepared texts and labels the bot uses. If it fails or takes longer than 4 seconds, the bot works as it does without a key.
 
 ## Docker
 
