@@ -62,6 +62,7 @@ const announce = async (
     return;
   }
 
+  const author = pull_request.user ?? sender;
   const { summary, lastLine } = await summarize(
     context,
     repository,
@@ -78,9 +79,10 @@ const announce = async (
         `#${pull_request.number}: ${pull_request.title}`,
       ),
       summary,
-      `Opened by ${accountLink(pull_request.user ?? sender)}`,
+      `Opened by ${accountLink(author)}`,
       lastLine,
     ),
+    { avatarOf: author },
   );
 };
 

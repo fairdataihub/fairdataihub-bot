@@ -123,6 +123,7 @@ export const opened = async (context: Context<"issues.opened">) => {
         suggestion,
         lastLine,
       ),
+      { avatarOf: sender },
     ),
 
     commentForOutsiders(context, {

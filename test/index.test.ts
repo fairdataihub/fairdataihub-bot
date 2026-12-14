@@ -30,6 +30,7 @@ const ENV_KEYS = [
 const account = {
   login: "fairdataihub",
   html_url: "https://github.com/fairdataihub",
+  avatar_url: "https://avatars.githubusercontent.com/u/1?v=4",
 };
 const repository = {
   name: "testing-things",
@@ -44,6 +45,10 @@ const renovate = { login: "renovate[bot]", type: "Bot" };
 
 interface SlackMessage {
   text: string;
+  blocks?: {
+    text: { text: string };
+    accessory: { image_url: string; alt_text: string };
+  }[];
 }
 
 describe("fairdataihub-bot", () => {
@@ -192,6 +197,11 @@ describe("fairdataihub-bot", () => {
           quip("issue", "1"),
         ].join("\n"),
       );
+
+      const [block] = messages[0]!.blocks!;
+      assert.equal(block!.text.text, messages[0]!.text);
+      assert.equal(block!.accessory.alt_text, "Avatar of fairdataihub");
+      assert.equal(block!.accessory.image_url, account.avatar_url);
     });
 
     for (const [reason, overrides] of [
@@ -775,6 +785,10 @@ describe("fairdataihub-bot", () => {
             "lodash in pnpm-lock.yaml",
           ].join("\n"),
         );
+        assert.match(
+          messages[0]!.blocks![0]!.accessory.image_url,
+          /dicebear\.com\/.*\/voxel-bot\/png/,
+        );
       });
     }
 
@@ -1179,6 +1193,27 @@ describe("fairdataihub-bot", () => {
 
       assert.equal(messages.length, 1);
       assert.equal(comments.length, 1);
+    });
+
+    test("sends only text when Slack rejects the avatar", async () => {
+      process.env.SLACK_WEBHOOK_URL = "https://hooks.slack.com/services/test";
+      const rejected: SlackMessage[] = [];
+      nock("https://hooks.slack.com")
+        .post("/services/test", (body) => Boolean(rejected.push(body)))
+        .reply(400, "invalid_blocks");
+      const messages = expectSlack();
+      expectComment(1);
+
+      await deliver({
+        id: "retry",
+        name: "issues",
+        payload: { ...issueOpened, sender: account },
+      });
+
+      assertAllRequested();
+      assert.ok(rejected[0]!.blocks);
+      assert.equal(messages[0]!.blocks, undefined);
+      assert.equal(messages[0]!.text, rejected[0]!.text);
     });
 
     test("does not fail when Slack rejects the message for good", async () => {

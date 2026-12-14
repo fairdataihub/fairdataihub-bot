@@ -21,6 +21,7 @@ export const starred = async (context: Context<"star.created">) => {
       `:star: *New star* on ${repositoryLink(repository.full_name)} from ${accountLink(sender)}`,
       quip("star", context.id),
     ].join("\n"),
+    { avatarOf: sender },
   );
 };
 
@@ -33,11 +34,12 @@ export const unstarred = async (context: Context<"star.deleted">) => {
       `:heavy_minus_sign: *Star removed* from ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
       quip("unstar", context.id),
     ].join("\n"),
+    { avatarOf: sender },
   );
 };
 
 export const forked = async (context: Context<"fork">) => {
-  const { repository, forkee } = context.payload;
+  const { repository, forkee, sender } = context.payload;
 
   await sendSlackNotification(
     context,
@@ -45,11 +47,12 @@ export const forked = async (context: Context<"fork">) => {
       `:fork_and_knife: *New fork* of ${repositoryLink(repository.full_name)}: ${repositoryLink(forkee.full_name)}`,
       quip("fork", context.id),
     ].join("\n"),
+    { avatarOf: sender },
   );
 };
 
 const announceRelease = async (context: Context<"release.published">) => {
-  const { release, repository } = context.payload;
+  const { release, repository, sender } = context.payload;
   const { summary, lastLine } = await summarize(
     context,
     repository,
@@ -65,6 +68,7 @@ const announceRelease = async (context: Context<"release.published">) => {
       summary,
       lastLine,
     ),
+    { avatarOf: sender },
   );
 };
 
@@ -105,6 +109,7 @@ export const created = async (context: Context<"repository.created">) => {
         `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
         quip("newRepository", context.id),
       ].join("\n"),
+      { avatarOf: sender },
     ),
   ]);
 };
@@ -115,6 +120,7 @@ export const publicized = async (context: Context<"repository.publicized">) => {
   await sendSlackNotification(
     context,
     `:unlock: *Repository made public* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+    { avatarOf: sender },
   );
 };
 
@@ -127,6 +133,7 @@ export const archived = async (context: Context<"repository.archived">) => {
       `:file_cabinet: *Repository archived* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
       quip("archived", context.id),
     ].join("\n"),
+    { avatarOf: sender },
   );
 };
 
@@ -140,6 +147,7 @@ export const transferred = async (
   await sendSlackNotification(
     context,
     `:truck: *Repository transferred* from ${escapeMrkdwn(previousOwner)} to ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+    { avatarOf: sender },
   );
 };
 
@@ -149,6 +157,7 @@ export const deleted = async (context: Context<"repository.deleted">) => {
   await sendSlackNotification(
     context,
     `:wastebasket: *Repository deleted* ${escapeMrkdwn(repository.full_name)} by ${accountLink(sender)}`,
+    { avatarOf: sender },
   );
 };
 
@@ -185,7 +194,7 @@ const welcomeInstalledRepositories = async (
             `${title} ${repositoryLink(`${owner}/${repo}`)}`,
             quip("bot", `${context.id}${repo}`),
           ].join("\n"),
-          repo,
+          { name: repo },
         ),
       ]);
     } catch (error) {
