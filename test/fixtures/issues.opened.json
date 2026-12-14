@@ -2,6 +2,8 @@
   "action": "opened",
   "issue": {
     "number": 1,
+    "title": "Something is broken",
+    "html_url": "https://github.com/fairdataihub/testing-things/issues/1",
     "user": {
       "login": "hiimbex"
     }
