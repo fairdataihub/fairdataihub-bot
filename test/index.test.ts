@@ -8,11 +8,12 @@ import { Probot, ProbotOctokit } from "probot";
 import app from "../app.ts";
 import { closeDedupe } from "../src/dedupe.ts";
 
-const readFixture = (name: string) =>
-  readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf-8");
-
-const privateKey = readFixture("mock-cert.pem");
-const issueOpened = JSON.parse(readFixture("issues.opened.json"));
+const issueOpened = JSON.parse(
+  readFileSync(
+    new URL("fixtures/issues.opened.json", import.meta.url),
+    "utf-8",
+  ),
+);
 
 const REPO = "/repos/fairdataihub/testing-things";
 const ENV_KEYS = [
@@ -50,14 +51,9 @@ describe("fairdataihub-bot", () => {
     nock.disableNetConnect();
 
     github = nock("https://api.github.com");
-    nock("https://api.github.com")
-      .post("/app/installations/2/access_tokens")
-      .optionally()
-      .reply(200, { token: "test", permissions: { issues: "write" } });
 
     probot = new Probot({
-      appId: 123,
-      privateKey,
+      githubToken: "test",
       logLevel: "fatal",
       // disable request throttling and retries for testing
       Octokit: ProbotOctokit.defaults({
