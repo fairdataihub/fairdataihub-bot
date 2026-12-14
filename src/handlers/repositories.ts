@@ -10,6 +10,7 @@ import {
   repositoryLink,
   sendSlackNotification,
 } from "../slack.ts";
+import { joinLines, summarize } from "../summaries.ts";
 
 export const starred = async (context: Context<"star.created">) => {
   const { repository, sender } = context.payload;
@@ -47,6 +48,26 @@ export const forked = async (context: Context<"fork">) => {
   );
 };
 
+const announceRelease = async (context: Context<"release.published">) => {
+  const { release, repository } = context.payload;
+  const { summary, lastLine } = await summarize(
+    context,
+    repository,
+    "release",
+    { title: release.name || release.tag_name, body: release.body },
+  );
+
+  await sendSlackNotification(
+    context,
+    joinLines(
+      `:rocket: *New ${release.prerelease ? "pre-release" : "release"}* of ${repositoryLink(repository.full_name)}`,
+      link(release.html_url, release.name || release.tag_name),
+      summary,
+      lastLine,
+    ),
+  );
+};
+
 export const releasePublished = async (
   context: Context<"release.published">,
 ) => {
@@ -65,14 +86,7 @@ export const releasePublished = async (
       ...context.repo(),
       releaseId: release.id,
     }),
-    sendSlackNotification(
-      context,
-      [
-        `:rocket: *New ${release.prerelease ? "pre-release" : "release"}* of ${repositoryLink(repository.full_name)}`,
-        link(release.html_url, release.name || release.tag_name),
-        quip("release", context.id),
-      ].join("\n"),
-    ),
+    announceRelease(context),
   ]);
 };
 

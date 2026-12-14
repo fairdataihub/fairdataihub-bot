@@ -47,11 +47,24 @@ Variables can be set in the environment or in a `.env` file.
 - `PRIVATE_KEY` (required): Private key of the GitHub App, in PEM format.
 - `WEBHOOK_SECRET` (required in production): Webhook secret of the GitHub App. The bot refuses to start in production without it, because Probot would use a publicly known default and webhooks could be forged.
 - `SLACK_WEBHOOK_URL` (optional): Slack incoming webhook URL for notifications.
+- `OPENROUTER_API_KEY` (optional): [OpenRouter](https://openrouter.ai) key. See [Model](#model).
+- `OPENROUTER_MODEL` (optional): Model to use, `anthropic/claude-haiku-5.5` by default. It has to support structured outputs and work with reasoning turned off.
+- `OPENROUTER_PRIVATE_REPOS` (optional): Set to `true` to also use the model for private repositories.
 - `GITHUB_PAT` (optional): Personal access token used to star repositories, which GitHub Apps cannot do, and as a fallback for release reactions.
 - `WEBHOOK_DEDUP_REDIS_URL` (optional): Redis connection string for cross-instance webhook de-duplication.
 - `REDIS_URL` (optional): Fallback Redis connection string if `WEBHOOK_DEDUP_REDIS_URL` is not set. Probot also reads this variable and then uses `ioredis` for request throttling, which it downloads at startup if it is not installed. Prefer `WEBHOOK_DEDUP_REDIS_URL` if you only need de-duplication.
 
 If no Redis URL is configured, or Redis is unavailable, the bot uses in-memory de-duplication. This works in single-instance deployments but does not prevent duplicates across multiple instances.
+
+## Model
+
+With an `OPENROUTER_API_KEY`, the bot asks a model to:
+
+- Judge which details an issue is missing, instead of looking for keywords
+- Add a summary and a fitting last line to the Slack messages about issues, pull requests and releases
+- Suggest the `bug` or `enhancement` label for new issues in Slack
+
+The title and description are sent to OpenRouter, along with the names of up to 100 changed files for pull requests, but never the code. OpenRouter only passes them to providers that do not collect data. Pull requests from forks are never sent, and private repositories are left out unless `OPENROUTER_PRIVATE_REPOS` is set. The model never writes comments on GitHub: it only decides which of the prepared texts the bot uses. If it fails or takes longer than 4 seconds, the bot works as it does without a key.
 
 ## Docker
 

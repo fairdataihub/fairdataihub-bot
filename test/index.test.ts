@@ -19,6 +19,9 @@ const issueOpened = JSON.parse(
 const REPO = "/repos/fairdataihub/testing-things";
 const ENV_KEYS = [
   "SLACK_WEBHOOK_URL",
+  "OPENROUTER_API_KEY",
+  "OPENROUTER_MODEL",
+  "OPENROUTER_PRIVATE_REPOS",
   "GITHUB_PAT",
   "WEBHOOK_DEDUP_REDIS_URL",
   "REDIS_URL",
@@ -781,6 +784,365 @@ describe("fairdataihub-bot", () => {
       await alert("created", "medium");
 
       assert.equal(messages.length, 0);
+    });
+  });
+
+  describe("with a model", () => {
+    const publicRepository = { ...repository, private: false };
+    const ANSWER = {
+      summary: "The export crashes on large files.",
+      quip: "Export? More like ex-port. 🚢",
+      kind: "bug",
+      steps: true,
+      expected: true,
+      actual: true,
+      environment: false,
+      problem: false,
+      solution: false,
+      impact: false,
+    };
+    const CANNED_COMMENT = /If you haven't included them already/;
+
+    /** Expect one question; returns the array that the request is added to */
+    const expectModel = (answer: object | string, { status = 200 } = {}) => {
+      const requests: {
+        model: string;
+        messages: { role: string; content: string }[];
+      }[] = [];
+      process.env.OPENROUTER_API_KEY = "key";
+      nock("https://openrouter.ai", {
+        reqheaders: { authorization: "Bearer key" },
+      })
+        .post("/api/v1/chat/completions", (body) =>
+          Boolean(requests.push(body)),
+        )
+        .reply(status, {
+          choices: [
+            {
+              message: {
+                content:
+                  typeof answer === "string" ? answer : JSON.stringify(answer),
+              },
+            },
+          ],
+        });
+      return requests;
+    };
+
+    const sendIssue = (action: string, issue: object = {}, rest: object = {}) =>
+      deliver({
+        id: "1",
+        name: "issues",
+        payload: {
+          action,
+          issue: {
+            number: 1,
+            user,
+            title: "Export fails",
+            body: "1. Open the app 2. Click export 3. It crashes",
+            html_url: "https://example.com",
+            ...issue,
+          },
+          repository: publicRepository,
+          installation,
+          sender: account,
+          ...rest,
+        },
+      });
+
+    test("summarizes a new issue and asks only for what is missing", async () => {
+      const requests = expectModel(ANSWER);
+      const messages = expectSlack();
+      const comments = expectComment(1);
+
+      await sendIssue("opened");
+
+      assertAllRequested();
+      assert.deepEqual(JSON.parse(requests[0]!.messages[1]!.content), {
+        title: "Export fails",
+        body: "1. Open the app 2. Click export 3. It crashes",
+      });
+      assert.deepEqual(messages[0]!.text.split("\n").slice(1), [
+        "<https://example.com|#1: Export fails>",
+        ANSWER.summary,
+        "Opened by <https://github.com/fairdataihub|fairdataihub>",
+        "Suggested label: `bug`",
+        ANSWER.quip,
+      ]);
+      assert.match(comments[0]!, /- environment details/);
+      assert.doesNotMatch(comments[0]!, /steps to reproduce|use case/);
+    });
+
+    test("does not ask for anything when a new issue is a question", async () => {
+      expectModel({ ...ANSWER, kind: "other" });
+      const messages = expectSlack();
+      const comments = expectComment(1);
+
+      await sendIssue("opened");
+
+      assert.equal(
+        comments[0],
+        "Thanks for opening this issue! A maintainer will take a look.\n\n<!-- fdih-bot:issues-opened -->",
+      );
+      assert.doesNotMatch(messages[0]!.text, /Suggested label/);
+    });
+
+    test("does not suggest a label when the issue has one", async () => {
+      expectModel(ANSWER);
+      const messages = expectSlack();
+      expectComment(1);
+
+      await sendIssue("opened", { labels: [{ name: "enhancement" }] });
+
+      assert.doesNotMatch(messages[0]!.text, /Suggested label/);
+    });
+
+    test("escapes answers and leaves out empty ones", async () => {
+      expectModel({ ...ANSWER, summary: "<!channel>\nhi", quip: "" });
+      const messages = expectSlack();
+      expectComment(1);
+
+      await sendIssue("opened");
+
+      const lines = messages[0]!.text.split("\n");
+      assert.equal(lines[2], "&lt;!channel&gt; hi");
+      assert.equal(lines.at(-1), "Suggested label: `bug`");
+    });
+
+    for (const [problem, answer, options] of [
+      ["an error", ANSWER, { status: 500 }],
+      ["an exhausted balance", ANSWER, { status: 402 }],
+      ["invalid JSON", "Sure! Here you go", {}],
+      ["a missing field", { kind: "bug" }, {}],
+      ["an unknown kind", { ...ANSWER, kind: "<!channel>" }, {}],
+    ] as const) {
+      test(`does without the model after ${problem}`, async () => {
+        expectModel(answer, options);
+        const messages = expectSlack();
+        const comments = expectComment(1);
+
+        await sendIssue("opened");
+
+        assert.match(comments[0]!, CANNED_COMMENT);
+        assert.ok(messages[0]!.text.endsWith(quip("issue", "1")));
+      });
+    }
+
+    test("does not wait for a slow answer", { timeout: 8000 }, async (t) => {
+      const { fetch } = globalThis;
+      t.mock.method(globalThis, "fetch", (url: string, init: RequestInit) =>
+        url.startsWith("https://openrouter.ai/")
+          ? new Promise((_, reject) => {
+              // The timer of the signal alone does not keep the process running
+              const keepAlive = setTimeout(() => {}, 10_000);
+              init.signal!.addEventListener("abort", () => {
+                clearTimeout(keepAlive);
+                reject(init.signal!.reason);
+              });
+            })
+          : fetch(url, init),
+      );
+      process.env.OPENROUTER_API_KEY = "key";
+      const messages = expectSlack();
+      const comments = expectComment(1);
+
+      await sendIssue("opened");
+
+      assert.match(comments[0]!, CANNED_COMMENT);
+      assert.equal(messages.length, 1);
+    });
+
+    test("only sends text of private repositories if that is enabled", async () => {
+      const requests = expectModel(ANSWER);
+      const rest = { repository: { ...repository, private: true } };
+
+      const canned = expectComment(1);
+      await sendIssue("opened", {}, rest);
+      assert.equal(requests.length, 0);
+      assert.match(canned[0]!, CANNED_COMMENT);
+
+      closeDedupe();
+      process.env.OPENROUTER_PRIVATE_REPOS = "true";
+      process.env.OPENROUTER_MODEL = "some/model";
+      expectComment(1);
+      await sendIssue("opened", {}, rest);
+      assert.equal(requests[0]!.model, "some/model");
+    });
+
+    test("accepts details in any wording when an issue is labeled", async () => {
+      expectModel({ ...ANSWER, environment: true });
+      const comments = expectComment(1);
+
+      await sendIssue("labeled", {}, { label: { name: "bug" } });
+
+      assert.equal(comments.length, 0);
+    });
+
+    test("does not accept headings without details", async () => {
+      expectModel({ ...ANSWER, steps: false });
+      const comments = expectComment(1);
+
+      await sendIssue(
+        "labeled",
+        { body: "Steps to reproduce: n/a. Expected: ?. Actual: ?. OS: ?" },
+        { label: { name: "bug" } },
+      );
+
+      assertAllRequested();
+      assert.match(comments[0]!, /- steps to reproduce/);
+    });
+
+    test("only asks about edits if the bot had asked for details", async () => {
+      const requests = expectModel(ANSWER);
+      const edit = () =>
+        sendIssue(
+          "edited",
+          { labels: [{ name: "bug" }] },
+          { changes: { body: {} } },
+        );
+      const comments = (existing: object[]) =>
+        github
+          .get(`${REPO}/issues/1/comments`)
+          .query(true)
+          .reply(200, existing);
+
+      comments([]);
+      await edit();
+      assert.equal(requests.length, 0);
+
+      closeDedupe();
+      comments([
+        {
+          id: 9,
+          user: { type: "Bot" },
+          body: "asking\n\n<!-- fdih-bot:issues-labeled:bug -->",
+        },
+      ]);
+      github
+        .patch(`${REPO}/issues/comments/9`, ({ body }) =>
+          /- environment details/.test(body),
+        )
+        .reply(200, {});
+      await edit();
+      assertAllRequested();
+    });
+
+    const openPullRequest = (pullRequest: object = {}, repo: object = {}) =>
+      deliver({
+        id: "1",
+        name: "pull_request",
+        payload: {
+          action: "opened",
+          pull_request: {
+            number: 2,
+            user,
+            title: "Fix",
+            body: "Fixes the export",
+            html_url: "https://example.com",
+            changed_files: 2,
+            head: { repo: { full_name: repository.full_name } },
+            ...pullRequest,
+          },
+          repository: { ...publicRepository, ...repo },
+          installation,
+          sender: account,
+        },
+      });
+
+    const expectFiles = (status = 200) =>
+      github
+        .get(`${REPO}/pulls/2/files`)
+        .query({ per_page: 100 })
+        .reply(status, [
+          { filename: "src/export.ts", patch: "+secret code" },
+          { filename: "README.md" },
+        ]);
+
+    for (const [title, pullRequest, status, files] of [
+      ["and its files", {}, 200, "src/export.ts\nREADME.md"],
+      [
+        "with more files than are listed",
+        { changed_files: 500 },
+        200,
+        "src/export.ts\nREADME.md\n(and 498 more files)",
+      ],
+      [
+        "without a description",
+        { body: null },
+        200,
+        "src/export.ts\nREADME.md",
+      ],
+      ["when its files cannot be listed", {}, 500, ""],
+    ] as const) {
+      test(`summarizes a pull request ${title}`, async () => {
+        const requests = expectModel(ANSWER);
+        const messages = expectSlack();
+        expectComment(2);
+        expectFiles(status);
+
+        await openPullRequest(pullRequest);
+
+        assertAllRequested();
+        assert.deepEqual(JSON.parse(requests[0]!.messages[1]!.content), {
+          title: "Fix",
+          body: "body" in pullRequest ? null : "Fixes the export",
+          files,
+        });
+        assert.ok(messages[0]!.text.includes(`\n${ANSWER.summary}\n`));
+        assert.ok(messages[0]!.text.endsWith(ANSWER.quip));
+      });
+    }
+
+    for (const [source, pullRequest, repo] of [
+      [
+        "a fork",
+        { head: { repo: { full_name: "contributor/testing-things" } } },
+        {},
+      ],
+      ["a deleted fork", { head: { repo: null } }, {}],
+      ["a private repository", {}, { private: true }],
+    ] as const) {
+      test(`announces a pull request from ${source} without the model`, async () => {
+        const requests = expectModel(ANSWER);
+        const messages = expectSlack();
+        const comments = expectComment(2);
+        const files = expectFiles();
+
+        await openPullRequest(pullRequest, repo);
+
+        assert.equal(requests.length, 0);
+        assert.ok(files.pendingMocks().some((mock) => mock.includes("/files")));
+        assert.equal(comments.length, 1);
+        assert.ok(messages[0]!.text.endsWith(quip("pullRequest", "1")));
+      });
+    }
+
+    test("summarizes releases", async () => {
+      expectModel(ANSWER);
+      const messages = expectSlack();
+      expectReactions(7);
+
+      await deliver({
+        id: "1",
+        name: "release",
+        payload: {
+          action: "published",
+          release: {
+            id: 7,
+            name: null,
+            tag_name: "v1",
+            body: "Fixes the export",
+            html_url: "https://example.com",
+          },
+          repository: publicRepository,
+          installation,
+          sender: account,
+        },
+      });
+
+      assertAllRequested();
+      assert.ok(messages[0]!.text.includes(`\n${ANSWER.summary}\n`));
+      assert.ok(messages[0]!.text.endsWith(ANSWER.quip));
     });
   });
 

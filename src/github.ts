@@ -15,6 +15,10 @@ export interface Comment {
   marker: string;
 }
 
+/** The most that GitHub lists at once. More would not make a summary better. */
+const MAX_CHANGED_FILES = 100;
+const LIST_FILES_TIMEOUT_MS = 2000;
+
 export const RELEASE_REACTIONS = ["+1", "heart", "hooray", "rocket"] as const;
 
 /** Client for the account behind GITHUB_PAT, or null if it is not configured */
@@ -64,32 +68,70 @@ export const createCommentIfMissing = async (
 
 /**
  * Change a comment that the bot made earlier, if it exists and says something else.
- * @param beforeUpdate runs first, so that it is repeated if the update has to be retried
+ * @param build gets the new text, and is only called if the comment exists. Its `beforeUpdate`
+ * runs first, so that it is repeated if the update has to be retried.
  */
 export const updateCommentIfChanged = async (
   context: Context,
-  comment: Comment,
-  beforeUpdate?: () => Promise<void>,
+  marker: string,
+  build: () => Promise<{ body: string; beforeUpdate: () => Promise<void> }>,
 ) => {
-  const body = renderComment(comment);
   const comments = await listComments(context);
 
   // The bot could also edit comments of users, who may have quoted the marker
   const existing = comments.find(
     ({ user, body }) =>
-      user?.type === "Bot" && body?.endsWith(markerText(comment.marker)),
+      user?.type === "Bot" && body?.endsWith(markerText(marker)),
   );
 
-  if (!existing || existing.body === body) {
+  if (!existing) {
     return;
   }
 
-  await beforeUpdate?.();
+  const { body: text, beforeUpdate } = await build();
+  const body = renderComment({ body: text, marker });
+
+  if (existing.body === body) {
+    return;
+  }
+
+  await beforeUpdate();
   await context.octokit.rest.issues.updateComment({
     ...context.repo(),
     comment_id: existing.id,
     body,
   });
+};
+
+/**
+ * List the names of the files that the pull request of the event changes, one per line.
+ * This is only nice to have, so it is empty if GitHub fails or is slow.
+ */
+export const listChangedFiles = async (
+  context: Context<"pull_request.opened" | "pull_request.ready_for_review">,
+) => {
+  const { number, changed_files } = context.payload.pull_request;
+
+  try {
+    const { data } = await context.octokit.rest.pulls.listFiles({
+      ...context.repo(),
+      pull_number: number,
+      per_page: MAX_CHANGED_FILES,
+      request: {
+        retries: 0,
+        signal: AbortSignal.timeout(LIST_FILES_TIMEOUT_MS),
+      },
+    });
+    const rest = changed_files - data.length;
+
+    return [
+      ...data.map(({ filename }) => filename),
+      ...(rest > 0 ? [`(and ${rest} more files)`] : []),
+    ].join("\n");
+  } catch (error) {
+    context.log.warn({ err: error }, "Failed to list changed files");
+    return "";
+  }
 };
 
 /** Remove a label from the issue of the event */

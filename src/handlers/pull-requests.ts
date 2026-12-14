@@ -2,14 +2,19 @@ import type { Context } from "probot";
 
 import { waitForAll } from "../errors.ts";
 import { isByTeam, isFirstContribution, isIgnoredPrBot } from "../filters.ts";
-import { type Comment, createCommentIfMissing } from "../github.ts";
-import { quip } from "../quips.ts";
+import {
+  type Comment,
+  createCommentIfMissing,
+  listChangedFiles,
+} from "../github.ts";
+import { canAsk } from "../openrouter.ts";
 import {
   accountLink,
   link,
   repositoryLink,
   sendSlackNotification,
 } from "../slack.ts";
+import { joinLines, summarize } from "../summaries.ts";
 
 type PullRequestContext = Context<
   | "pull_request.opened"
@@ -31,6 +36,21 @@ const commentForOutsiders = async (
   await createCommentIfMissing(context, message);
 };
 
+/** Get what to summarize, or null for pull requests from forks, which are not sent to the model */
+const getSummaryInput = async (
+  context: Context<"pull_request.opened" | "pull_request.ready_for_review">,
+) => {
+  const { pull_request, repository } = context.payload;
+  const { title, body, head } = pull_request;
+
+  // The repository of the branch is missing if the fork was deleted
+  if (head?.repo?.full_name !== repository.full_name || !canAsk(repository)) {
+    return null;
+  }
+
+  return { title, body, files: await listChangedFiles(context) };
+};
+
 /** Announce a pull request that can be reviewed */
 const announce = async (
   context: Context<"pull_request.opened" | "pull_request.ready_for_review">,
@@ -42,17 +62,25 @@ const announce = async (
     return;
   }
 
+  const { summary, lastLine } = await summarize(
+    context,
+    repository,
+    "pullRequest",
+    await getSummaryInput(context),
+  );
+
   await sendSlackNotification(
     context,
-    [
+    joinLines(
       `${title} in ${repositoryLink(repository.full_name)}`,
       link(
         pull_request.html_url,
         `#${pull_request.number}: ${pull_request.title}`,
       ),
+      summary,
       `Opened by ${accountLink(pull_request.user ?? sender)}`,
-      quip("pullRequest", context.id),
-    ].join("\n"),
+      lastLine,
+    ),
   );
 };
 
