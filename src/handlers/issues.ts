@@ -8,6 +8,7 @@ import {
   removeLabel,
   updateCommentIfChanged,
 } from "../github.ts";
+import { quip } from "../quips.ts";
 import { link, sendSlackNotification } from "../slack.ts";
 
 /** Pattern that shows a detail is there, and how to ask for it */
@@ -75,6 +76,7 @@ export const opened = async (context: Context<"issues.opened">) => {
         `:memo: *New issue* in ${link(repository.html_url, repository.full_name)}`,
         link(issue.html_url, `#${issue.number}: ${issue.title}`),
         `Opened by ${link(sender.html_url, sender.login)}`,
+        quip("issue", context.id),
       ].join("\n"),
     ),
 

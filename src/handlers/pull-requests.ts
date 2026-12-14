@@ -3,6 +3,7 @@ import type { Context } from "probot";
 import { waitForAll } from "../errors.ts";
 import { isByTeam, isFirstContribution, isIgnoredPrBot } from "../filters.ts";
 import { type Comment, createCommentIfMissing } from "../github.ts";
+import { quip } from "../quips.ts";
 import {
   accountLink,
   link,
@@ -50,6 +51,7 @@ const announce = async (
         `#${pull_request.number}: ${pull_request.title}`,
       ),
       `Opened by ${accountLink(pull_request.user ?? sender)}`,
+      quip("pullRequest", context.id),
     ].join("\n"),
   );
 };

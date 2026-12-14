@@ -7,6 +7,7 @@ import { Probot, ProbotOctokit } from "probot";
 
 import app from "../app.ts";
 import { closeDedupe } from "../src/dedupe.ts";
+import { quip } from "../src/quips.ts";
 
 const issueOpened = JSON.parse(
   readFileSync(
@@ -185,6 +186,7 @@ describe("fairdataihub-bot", () => {
           ":memo: *New issue* in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>",
           "<https://example.com|#1: &lt;!channel&gt; a &amp; b>",
           "Opened by <https://github.com/fairdataihub|fairdataihub>",
+          quip("issue", "1"),
         ].join("\n"),
       );
     });
@@ -476,6 +478,7 @@ describe("fairdataihub-bot", () => {
             `${title} in <https://github.com/fairdataihub/testing-things|fairdataihub/testing-things>`,
             "<https://example.com|#2: Fix &lt;b&gt;>",
             "Opened by <https://github.com/contributor|contributor>",
+            quip("pullRequest", "1"),
           ].join("\n"),
         );
       });
@@ -560,7 +563,7 @@ describe("fairdataihub-bot", () => {
       assert.equal(messages.length, 1);
       assert.match(
         messages[0]!.text,
-        /\*New release\* of .*\n<https:\/\/example\.com\/v1\.2\.0\|v1\.2\.0>$/,
+        /\*New release\* of .*\n<https:\/\/example\.com\/v1\.2\.0\|v1\.2\.0>\n.+$/,
       );
     });
 
@@ -653,6 +656,13 @@ describe("fairdataihub-bot", () => {
         assert.match(messages[0]!.text, expected);
       });
     }
+  });
+
+  test("varies the last line by delivery, but not when it is retried", () => {
+    const lines = ["1", "2", "3"].map((id) => quip("star", id));
+
+    assert.equal(new Set(lines).size, 3);
+    assert.equal(quip("star", "1"), lines[0]);
   });
 
   describe("security and visibility", () => {

@@ -2,6 +2,7 @@ import type { Context } from "probot";
 
 import { forEachInOrder, logOrThrow, waitForAll } from "../errors.ts";
 import { addReactionsToRelease, welcomeRepository } from "../github.ts";
+import { quip } from "../quips.ts";
 import {
   accountLink,
   escapeMrkdwn,
@@ -15,7 +16,10 @@ export const starred = async (context: Context<"star.created">) => {
 
   await sendSlackNotification(
     context,
-    `:star: *New star* on ${repositoryLink(repository.full_name)} from ${accountLink(sender)}`,
+    [
+      `:star: *New star* on ${repositoryLink(repository.full_name)} from ${accountLink(sender)}`,
+      quip("star", context.id),
+    ].join("\n"),
   );
 };
 
@@ -24,7 +28,10 @@ export const unstarred = async (context: Context<"star.deleted">) => {
 
   await sendSlackNotification(
     context,
-    `:heavy_minus_sign: *Star removed* from ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+    [
+      `:heavy_minus_sign: *Star removed* from ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+      quip("unstar", context.id),
+    ].join("\n"),
   );
 };
 
@@ -33,7 +40,10 @@ export const forked = async (context: Context<"fork">) => {
 
   await sendSlackNotification(
     context,
-    `:fork_and_knife: *New fork* of ${repositoryLink(repository.full_name)}: ${repositoryLink(forkee.full_name)}`,
+    [
+      `:fork_and_knife: *New fork* of ${repositoryLink(repository.full_name)}: ${repositoryLink(forkee.full_name)}`,
+      quip("fork", context.id),
+    ].join("\n"),
   );
 };
 
@@ -60,6 +70,7 @@ export const releasePublished = async (
       [
         `:rocket: *New ${release.prerelease ? "pre-release" : "release"}* of ${repositoryLink(repository.full_name)}`,
         link(release.html_url, release.name || release.tag_name),
+        quip("release", context.id),
       ].join("\n"),
     ),
   ]);
@@ -76,7 +87,10 @@ export const created = async (context: Context<"repository.created">) => {
     welcomeRepository(context, context.repo()),
     sendSlackNotification(
       context,
-      `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
+      [
+        `:sparkles: *New repository* ${repositoryLink(repository.full_name)} created by ${accountLink(sender)}`,
+        quip("newRepository", context.id),
+      ].join("\n"),
     ),
   ]);
 };
@@ -95,7 +109,10 @@ export const archived = async (context: Context<"repository.archived">) => {
 
   await sendSlackNotification(
     context,
-    `:file_cabinet: *Repository archived* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+    [
+      `:file_cabinet: *Repository archived* ${repositoryLink(repository.full_name)} by ${accountLink(sender)}`,
+      quip("archived", context.id),
+    ].join("\n"),
   );
 };
 
@@ -150,7 +167,10 @@ const welcomeInstalledRepositories = async (
         welcomeRepository(context, { owner, repo }),
         sendSlackNotification(
           context,
-          `${title} ${repositoryLink(`${owner}/${repo}`)}`,
+          [
+            `${title} ${repositoryLink(`${owner}/${repo}`)}`,
+            quip("bot", `${context.id}${repo}`),
+          ].join("\n"),
           repo,
         ),
       ]);
