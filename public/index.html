@@ -1,16 +1,205 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Hello from the FAIR Data Innovations Hub</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="description"
+      content="The GitHub App that helps run the FAIR Data Innovations Hub organization on GitHub."
+    />
+    <title>fairdataihub bot</title>
+    <style>
+      :root {
+        --bg: #f7f8fa;
+        --surface: #ffffff;
+        --text: #1b1f24;
+        --muted: #57606a;
+        --border: #d8dee4;
+        --accent: #0b6bcb;
+        --accent-soft: #e6f0fb;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1216;
+          --surface: #171b21;
+          --text: #e6edf3;
+          --muted: #9aa5b1;
+          --border: #2d333b;
+          --accent: #58a6ff;
+          --accent-soft: #14243a;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          16px/1.6 system-ui,
+          -apple-system,
+          "Segoe UI",
+          Roboto,
+          sans-serif;
+      }
+
+      main {
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 64px 24px 48px;
+      }
+
+      a {
+        color: var(--accent);
+      }
+
+      a:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 2px;
+        border-radius: 2px;
+      }
+
+      .status {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 12px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 14px;
+        font-weight: 600;
+      }
+
+      h1 {
+        margin: 16px 0 8px;
+        font-size: clamp(28px, 5vw, 40px);
+        line-height: 1.2;
+      }
+
+      h2 {
+        margin: 48px 0 16px;
+        font-size: 20px;
+      }
+
+      .lead {
+        margin: 0;
+        color: var(--muted);
+        font-size: 18px;
+      }
+
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 16px;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+
+      .card {
+        padding: 20px;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        background: var(--surface);
+      }
+
+      .card h3 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+
+      .card p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 15px;
+      }
+
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 24px;
+      }
+
+      .button {
+        display: inline-block;
+        padding: 8px 16px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      footer {
+        margin-top: 64px;
+        padding-top: 24px;
+        border-top: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 14px;
+      }
+    </style>
   </head>
   <body>
-    <h1>Hello from the FAIR Data Innovations Hub</h1>
+    <main>
+      <span class="status">GitHub App</span>
+      <h1>fairdataihub bot</h1>
+      <p class="lead">
+        The GitHub App that helps run the
+        <a href="https://github.com/fairdataihub">FAIR Data Innovations Hub</a>
+        organization on GitHub. It answers webhooks, so there is nothing to do
+        on this page.
+      </p>
 
-    <p>Just doing my work for the <a href="https://github.com/fairdataihub" target="_blank" rel="noopener noreferrer">FAIR Data Innovations Hub</a> organization on GitHub.</p>
+      <div class="links">
+        <a class="button" href="https://github.com/fairdataihub/fairdataihub-bot">Source code</a>
+        <a class="button" href="https://github.com/fairdataihub/fairdataihub-bot/issues">Report an issue</a>
+        <a class="button" href="https://fairdataihub.org">fairdataihub.org</a>
+      </div>
 
-   
+      <h2>What it does</h2>
+      <ul class="grid">
+        <li class="card">
+          <h3>Issues</h3>
+          <p>
+            Welcomes new issues, asks for missing details such as steps to
+            reproduce, and labels them as a bug or enhancement.
+          </p>
+        </li>
+        <li class="card">
+          <h3>Pull requests</h3>
+          <p>
+            Thanks contributors and lets the team know when a pull request is
+            ready for review.
+          </p>
+        </li>
+        <li class="card">
+          <h3>Releases &amp; repositories</h3>
+          <p>
+            Reacts to releases and shares stars, forks, new repositories and
+            other changes with the team.
+          </p>
+        </li>
+        <li class="card">
+          <h3>Security</h3>
+          <p>
+            Raises Dependabot and secret scanning alerts with the team, without
+            ever repeating a secret.
+          </p>
+        </li>
+      </ul>
+
+      <footer>
+        Built with <a href="https://probot.github.io">Probot</a> ·
+        <a href="https://github.com/fairdataihub/fairdataihub-bot/blob/main/LICENSE">MIT License</a> ·
+        <a href="https://doi.org/10.5281/zenodo.7602308">Cite this software</a>
+      </footer>
+    </main>
   </body>
 </html>
