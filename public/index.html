@@ -11,24 +11,27 @@
     <title>fairdataihub bot</title>
     <style>
       :root {
-        --bg: #f7f8fa;
+        /* Brand pinks from fairdataihub.org */
+        --bg: #fdf7fb;
         --surface: #ffffff;
-        --text: #1b1f24;
-        --muted: #57606a;
-        --border: #d8dee4;
-        --accent: #0b6bcb;
-        --accent-soft: #e6f0fb;
+        --text: #1f1a1e;
+        --muted: #5f5560;
+        --border: #f0d6e8;
+        --accent: #cd329f;
+        --accent-strong: #cb128d;
+        --accent-soft: #fbe8f5;
       }
 
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #0f1216;
-          --surface: #171b21;
-          --text: #e6edf3;
-          --muted: #9aa5b1;
-          --border: #2d333b;
-          --accent: #58a6ff;
-          --accent-soft: #14243a;
+          --bg: #141014;
+          --surface: #1d171c;
+          --text: #f1e9ef;
+          --muted: #a89aa5;
+          --border: #3a2b36;
+          --accent: #d75bb2;
+          --accent-strong: #e27cc3;
+          --accent-soft: #2e1627;
         }
       }
 
@@ -135,6 +138,19 @@
         background: var(--surface);
         font-weight: 600;
         text-decoration: none;
+        transition:
+          border-color 0.15s,
+          background-color 0.15s;
+      }
+
+      .button:hover {
+        border-color: var(--accent);
+        background: var(--accent-soft);
+        color: var(--accent-strong);
+      }
+
+      a:hover {
+        color: var(--accent-strong);
       }
 
       footer {
