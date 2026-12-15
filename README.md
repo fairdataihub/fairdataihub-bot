@@ -37,7 +37,7 @@ pnpm typecheck
 pnpm lint
 ```
 
-The bot is written in TypeScript. Node.js runs it directly by stripping the types, so there is no build step, but it needs Node.js 24.12 or newer.
+The bot is written in TypeScript. Node.js runs it directly by stripping the types, so there is no build step, but it needs Node.js 26 or newer.
 
 ## Environment Variables
 

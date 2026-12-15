@@ -1,4 +1,4 @@
-FROM node:24-slim
+FROM node:26-slim
 WORKDIR /usr/src/app
 ENV NODE_ENV="production"
 # Probot listens on localhost by default, which is unreachable from outside the container
